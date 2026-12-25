@@ -1,0 +1,33 @@
+[project]
+name = "koeln-haushalt"
+version = "0.1.0"
+description = "Offenes Datenprodukt zum Haushalt der Stadt Köln: Erträge, Aufwendungen und Investitionen je Produktbereich, Amt und Jahr"
+requires-python = ">=3.13"
+dependencies = [
+    "pandas>=3.1.2",
+    "requests>=2.34.2",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+app = [
+    "altair>=6.4.0",
+    "streamlit>=1.69.0",
+]
+dev = [
+    "pytest>=9.2.0",
+    { include-group = "app" },
+]
+
+[project.scripts]
+haushalt = "koeln_haushalt.cli:main"
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]

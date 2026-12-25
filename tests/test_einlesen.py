@@ -75,3 +75,10 @@ def test_investitionen(datei):
     assert bau["bisher_bereitgestellt_eur"] == 30
     ve = df[df["massnahme_nr"] == "0000-0101-0-0001"]
     assert set(ve["art"]) == {"Verpflichtungsermächtigung"} and set(ve["richtung"]) == {"Einzahlung"}
+
+
+def test_downloads_wiederholen_abgebrochene_verbindungen():
+    from koeln_haushalt.quellen import sitzung
+
+    retry = sitzung().get_adapter("https://www.offenedaten-koeln.de").max_retries
+    assert retry.total >= 3 and 503 in retry.status_forcelist

@@ -5,8 +5,19 @@ from __future__ import annotations
 from pathlib import Path
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from .config import AUSGABEN, CACHE, FILES_URL, PDF_BAENDE, PDF_URL, USER_AGENT
+
+
+def sitzung() -> requests.Session:
+    """HTTP-Sitzung mit Wiederholungen: Das Open-Data-Portal bricht Verbindungen gelegentlich ohne Antwort ab."""
+    session = requests.Session()
+    session.headers["User-Agent"] = USER_AGENT
+    wiederholen = Retry(total=6, backoff_factor=2, status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET",))
+    session.mount("https://", HTTPAdapter(max_retries=wiederholen))
+    return session
 
 
 def cache_pfad(dateiname: str) -> Path:
@@ -16,8 +27,7 @@ def cache_pfad(dateiname: str) -> Path:
 def laden(neu: bool = False) -> list[Path]:
     """Lädt alle CSV-Dateien; vorhandene Dateien werden nur mit neu=True erneut geladen."""
     CACHE.mkdir(exist_ok=True)
-    session = requests.Session()
-    session.headers["User-Agent"] = USER_AGENT
+    session = sitzung()
     pfade = []
     for ausgabe in AUSGABEN:
         for dateiname in ausgabe.dateien().values():
@@ -42,8 +52,7 @@ def text_pfad(name: str) -> Path:
 def laden_pdf(neu: bool = False) -> list[Path]:
     """Lädt die PDF-Haushaltspläne ab 2019 (zusammen rund 300 MB) nach .cache/pdf/."""
     (CACHE / "pdf").mkdir(parents=True, exist_ok=True)
-    session = requests.Session()
-    session.headers["User-Agent"] = USER_AGENT
+    session = sitzung()
     pfade = []
     for band in PDF_BAENDE:
         ziel = pdf_pfad(band.name)

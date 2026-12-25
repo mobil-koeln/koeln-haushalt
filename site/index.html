@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
     <title>Haushalt Köln</title>
-    <meta name="description" content="Woher hat die Stadt Köln ihr Geld, wofür gibt sie es aus und was investiert sie? Offene Haushaltsdaten 2014 bis 2021 als interaktive App." />
+    <meta name="description" content="Woher hat die Stadt Köln ihr Geld, wofür gibt sie es aus und was investiert sie? Offene Haushaltsdaten 2014 bis 2031 aus allen Haushaltsplänen als interaktives Dashboard." />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏛️</text></svg>" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.css" />
     <style>
@@ -27,11 +27,11 @@
           requirements: [],
           files: {
             "streamlit_app.py": datei("streamlit_app.py"),
-            "data/ueberblick.csv": datei("data/ueberblick.csv"),
-            "data/ergebnisplan.csv": datei("data/ergebnisplan.csv"),
-            "data/aemter.csv": datei("data/aemter.csv"),
-            "data/investitionen.csv": datei("data/investitionen.csv"),
-            "data/kontrolle.csv": datei("data/kontrolle.csv"),
+            // gzip-komprimiert beim Deploy (siehe .github/workflows/pages.yml), zusammen rund 2,5 MB
+            ...Object.fromEntries(
+              ["ueberblick", "ergebnisplan", "aemter", "investitionen", "posten", "erlaeuterungen",
+               "steckbriefe", "kennzahlen", "kontrolle"].map((n) => [`data/${n}.csv.gz`, datei(`data/${n}.csv.gz`)]),
+            ),
           },
           streamlitConfig: {
             "theme.primaryColor": "#E2001A",

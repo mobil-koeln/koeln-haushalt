@@ -24,8 +24,9 @@ app: ## Streamlit-App lokal starten: http://localhost:8501
 	$(UV) streamlit run streamlit_app.py
 
 site: ## GitHub-Pages-Fassung (stlite) lokal ansehen: http://localhost:8000
-	rm -rf dist/site && mkdir -p dist/site
-	cp -R site/. streamlit_app.py data dist/site/
+	rm -rf dist/site && mkdir -p dist/site/data
+	cp -R site/. streamlit_app.py dist/site/
+	for f in data/*.csv; do gzip -9 -n -c "$$f" > "dist/site/$$f.gz"; done
 	python3 -m http.server 8000 -d dist/site
 
 test: ## Tests

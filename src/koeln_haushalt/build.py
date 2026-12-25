@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
 import pandas as pd
 
-from . import einlesen, pdf
-from .config import AUSGABEN, DATA, PDF_BAENDE
+from . import einlesen, finanzplan, pdf, steckbrief
+from .config import AUSGABEN, DATA, ERTRAG_ZEILEN, PDF_BAENDE
 from .quellen import cache_pfad, pdf_pfad, text_pfad
 
 
@@ -38,8 +40,19 @@ def bauen() -> dict[str, pd.DataFrame]:
         teile["investitionen"].append(einlesen.investitionen(cache_pfad(ausgabe.investitionen), ausgabe.stand))
     hinweise = []
     kontrolle = []
+    band3: list[steckbrief.Eintrag] = []
+    erlaeuterungen = []
     for band in PDF_BAENDE:
         text = pdf.text_aus_pdf(pdf_pfad(band.name), text_pfad(band.name))
+        if "ziele" in band.inhalt:
+            band3 += steckbrief.lies_band(text)
+            print(f"{band.stand}: {band.name}: Band 3 gelesen")
+            continue
+        if "produkt" in band.inhalt:
+            invest, invest_hinweise = finanzplan.investitionen(text)
+            teile["investitionen"].append(invest.assign(stand=band.stand))
+            hinweise += [f"{band.stand} ({band.name}) Investitionen: {h}" for h in invest_hinweise]
+            erlaeuterungen.append(finanzplan.erlaeuterungen(text).assign(stand=band.stand))
         gelesen = pdf.lies_text(text, band.inhalt)
         print(f"{band.stand}: {band.name}: {len(gelesen)} Teilergebnispläne")
         for art, ziel in (("produkt", "ergebnisplan"), ("amt", "aemter")):
@@ -53,13 +66,53 @@ def bauen() -> dict[str, pd.DataFrame]:
     tabellen = {name: pd.concat(dfs, ignore_index=True) for name, dfs in teile.items()}
     # Nullzeilen tragen nichts bei und machen die Dateien nur größer.
     tabellen = {name: df[df["betrag_eur"] != 0].reset_index(drop=True) for name, df in tabellen.items()}
+    tabellen["investitionen"]["teilplan_nr"] = tabellen["investitionen"]["teilplan_nr"].astype(str).str.zfill(4)
     spalten = {"ergebnisplan": ["stand", "produktbereich_nr", "produktbereich", "teilplan_nr", "teilplan"],
                "aemter": ["stand", "dezernat", "amt_nr", "amt"]}
     for name, kopf in spalten.items():
         tabellen[name] = tabellen[name][kopf + ["zeile_nr", "zeile", "art", "jahr", "typ", "betrag_eur"]]
     tabellen["ueberblick"] = ueberblick(tabellen["ergebnisplan"])
+    tabellen["steckbriefe"], tabellen["kennzahlen"] = steckbrief.tabellen(band3)
+    erl = pd.concat(erlaeuterungen, ignore_index=True)
+    tabellen["posten"] = posten_tabelle(erl)
+    tabellen["erlaeuterungen"] = erl.drop(columns="posten")
     tabellen["kontrolle"] = kontrolle_tabelle(tabellen["ueberblick"], pd.DataFrame(kontrolle))
     return tabellen
+
+
+GEMEINSCHAFTSSTEUERN = ("Einkommensteuer", "Umsatzsteuer", "Familienleistungsausgleich")
+
+
+def quelle(plan: str, zeile_nr: int, posten: str) -> str:
+    """Grobe Herkunft eines Ertragspostens, nach Zeile und Bezeichnung."""
+    if plan != "Teilergebnisplan" or zeile_nr not in ERTRAG_ZEILEN:
+        return ""
+    if zeile_nr == 1:
+        return "Anteil an Bundes-/Landessteuern" if any(w in posten for w in GEMEINSCHAFTSSTEUERN) else "Eigene Steuern"
+    if zeile_nr == 2:
+        if re.search(r"\bBund|Bundes", posten):
+            return "Bund"
+        if re.search(r"\bEU\b|Europ", posten):
+            return "EU"
+        if re.search(r"Land|Schlüsselzuweisung|GFG|pauschale|LuKIFG|Belastungsausgleich", posten):
+            return "Land NRW"
+        return "Sonstige Zuwendungen"
+    return {4: "Gebühren und Entgelte", 5: "Gebühren und Entgelte", 6: "Kostenerstattungen",
+            19: "Finanzerträge"}.get(zeile_nr, "Sonstige Erträge")
+
+
+def posten_tabelle(erl: pd.DataFrame) -> pd.DataFrame:
+    """Einzelposten aus den Tabellen der Erläuterungen (z. B. Gewerbesteuer, Schlüsselzuweisungen)."""
+    zeilen = [
+        {"stand": r.stand, "teilplan_nr": r.teilplan_nr, "plan": r.plan, "zeile_nr": r.zeile_nr, **p}
+        for r in erl.itertuples() for p in r.posten
+    ]
+    df = pd.DataFrame(zeilen).rename(columns={"wert": "betrag_eur"})
+    # Summen- und Zwischensummenzeilen der Tabellen würden doppelt zählen
+    summe = df["posten"].str.contains(r"^(?:Zwischen)?[Ss]umme\b|\b(?:Summe|Gesamtsumme|Insgesamt|insgesamt)\b|^Gesamt\b|^$", regex=True)
+    df = df[~summe & (df["betrag_eur"] != 0)].drop_duplicates(["stand", "teilplan_nr", "plan", "zeile_nr", "posten", "jahr"])
+    df["quelle"] = [quelle(a, b, c) for a, b, c in zip(df["plan"], df["zeile_nr"], df["posten"], strict=True)]
+    return df.reset_index(drop=True)
 
 
 def kontrolle_tabelle(ueberblick_: pd.DataFrame, amtlich: pd.DataFrame) -> pd.DataFrame:

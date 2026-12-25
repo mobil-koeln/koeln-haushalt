@@ -87,7 +87,8 @@ INVEST_ART = {"PLAN": "Ansatz", "VE": "Verpflichtungsermächtigung"}
 
 # ---------------------------------------------------------------------------- PDF-Haushaltspläne ab 2019
 # Ab dem Haushalt 2019 gibt es keine CSVs mehr, nur die gedruckten Haushaltspläne als PDF.
-# "produkt": Teilergebnispläne je Produktgruppe, "amt": Teilergebnispläne je Amt (Amtssummen).
+# "produkt": Teilergebnispläne je Produktgruppe, "amt": Teilergebnispläne je Amt (Amtssummen),
+# "ziele": Band 3 mit Aufgaben, Zielen, Produkten und Kennzahlen je Produktgruppe.
 PDF_URL = "https://www.stadt-koeln.de/mediaasset/content/pdf20/"
 PDF_SEITE = "https://www.stadt-koeln.de/artikel/60791/index.html"
 
@@ -116,4 +117,9 @@ PDF_BAENDE = (
     PdfBand("HH 2025/2026", "1_hpl_2025_2026_band_1_teil_1.pdf", frozenset({"produkt"})),
     PdfBand("HH 2025/2026", "2_hpl_2025_2026_band_1_teil_2.pdf", frozenset({"produkt", "amt"})),
     PdfBand("HH 2027/2028", "hpl__band_1_final.pdf", frozenset({"produkt", "amt"})),
+    PdfBand("HH 2020/2021", "haushaltsplan_2020-2021_band_3.pdf", frozenset({"ziele"})),
+    PdfBand("HH 2022", "2022/3_hpl_2022_band3.pdf", frozenset({"ziele"})),
+    PdfBand("HH 2023/2024", "2022/band_3.pdf", frozenset({"ziele"})),
+    PdfBand("HH 2025/2026", "4_hpl_2025_2026_band_3.pdf", frozenset({"ziele"})),
+    PdfBand("HH 2027/2028", "hpl_band_3_2027_2028_final.pdf", frozenset({"ziele"})),
 )

@@ -90,3 +90,53 @@ def test_punkt_am_ende_der_zahl():
 def test_andere_seiten_werden_uebersprungen():
     assert pdf.lies_seite("Haushaltsplan 2019   Teilfinanzplan\n 1 Steuern  0", 1, frozenset({"produkt"})) is None
     assert pdf.lies_seite(ALT.format(zeilen=zeilen(6)), 1, frozenset({"amt"})) is None
+
+
+def test_erlaeuterung_posten_mit_umbruch():
+    from koeln_haushalt.finanzplan import _posten
+
+    roh = [
+        " (Angaben in €)                              2027                   2028",
+        " Gewerbesteuer                           1.816.824.000          1.853.160.480",
+        " Gemeindeanteil an der",
+        "                                           786.025.721            817.466.749",
+        " Einkommensteuer",
+        " Steuer auf sexuelle Vergnügungen              780.000                780.000",
+        " Kompensationszahlungen",
+        " Familienleistungsausgleich und             76.851.151             78.003.918",
+        " Steuervereinfachungsgesetz",
+        " Auf Basis der aktuellen Aufkommensentwicklung im Jahr 2026 sowie unter Berücksichtigung der Ergebnisse der Oktober-",
+    ]
+    werte = {(p["posten"], p["jahr"]): p["wert"] for p in _posten(roh, "HH 2027/2028")}
+    assert werte[("Gewerbesteuer", 2027)] == 1_816_824_000
+    assert werte[("Gemeindeanteil an der Einkommensteuer", 2028)] == 817_466_749
+    assert werte[("Steuer auf sexuelle Vergnügungen", 2027)] == 780_000
+    assert werte[("Kompensationszahlungen Familienleistungsausgleich und Steuervereinfachungsgesetz", 2027)] == 76_851_151
+    assert all(p["typ"] == "Plan" for p in _posten(roh, "HH 2027/2028"))
+
+
+def test_band3_kennzahlen_nach_spaltenlage(tmp_path):
+    from koeln_haushalt.steckbrief import lies_band, tabellen
+
+    seite = "\n".join([
+        "Haushaltsplan 2020/2021",
+        "Produktbereich                    03     Schulträgeraufgaben",
+        "Produktgruppe                     0301 Schulträgeraufgaben",
+        "Produkt                           030110 - Grundschulen",
+        "Produktbeschreibung               Die Stadt sichert den Schulbetrieb",
+        "                                  an allen Grundschulen.",
+        "Leistungs-/ Zielerreichungskennzahl" + " " * 60 + "Ist 2017        Ist 2018       Plan 2019       Plan 2020       Plan 2021",
+        "Grundschulen" + " " * 115 + "141,00          141,00          141,00",
+        "Anteil der Einsätze, bei denen nach 9,5 Minuten mindestens 10",
+        " " * 98 + "70,82           71,36           90,00           90,00           90,00",
+        "Einsatzkräfte vor Ort waren, in %",
+    ])
+    pfad = tmp_path / "band3.txt"
+    pfad.write_text(seite, encoding="utf-8")
+    steck, werte = tabellen(lies_band(pfad))
+    assert steck.iloc[0]["beschreibung"] == "Die Stadt sichert den Schulbetrieb an allen Grundschulen."
+    g = werte[werte["schluessel"] == "Grundschulen"].set_index("jahr")
+    assert list(g.index) == [2019, 2020, 2021] and g.loc[2019, "typ"] == "Plan"
+    a = werte[werte["kennzahl"].str.startswith("Anteil")]
+    assert a["kennzahl"].iloc[0].endswith("Einsatzkräfte vor Ort waren, in %")
+    assert a.set_index("jahr").loc[2017, "wert"] == 70.82 and a.set_index("jahr").loc[2017, "typ"] == "Ist"

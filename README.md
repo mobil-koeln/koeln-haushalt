@@ -11,13 +11,18 @@ im [Open-Data-Portal](https://www.offenedaten-koeln.de). Alle späteren Pläne (
 Stadt nur als [PDF](https://www.stadt-koeln.de/artikel/60791/index.html). Dieses Projekt liest die Tabellen aus den
 PDFs aus, prüft jede gegen ihre Summenzeilen und bringt alles in eine durchgehende Reihe von 2014 bis 2031.
 
-* **Interaktive App:** [mobil-koeln.github.io/koeln-haushalt](https://mobil-koeln.github.io/koeln-haushalt/), eine
-  Streamlit-App, die mit [stlite](https://github.com/whitphx/stlite) komplett im Browser läuft.
-* **Wofür:** Aufwendungen, Erträge und Zuschussbedarf je Produktbereich und Produktgruppe.
-* **Wer:** dieselben Zahlen je Dezernat und Amt.
-* **Plan & Ist:** für jedes Jahr mit Rechnungsergebnis, wo die Stadt anders gewirtschaftet hat als geplant, und wie
-  sich die Planung von Haushalt zu Haushalt verschoben hat.
-* **Investitionen:** rund 650 Einzelmaßnahmen, bisher nur aus den CSV-Fassungen (2014 bis 2022).
+* **Interaktives Dashboard:** [mobil-koeln.github.io/koeln-haushalt](https://mobil-koeln.github.io/koeln-haushalt/),
+  eine Streamlit-App, die mit [stlite](https://github.com/whitphx/stlite) komplett im Browser läuft.
+* **Woher das Geld kommt:** Erträge nach Herkunft: eigene Steuern der Stadt (Gewerbe-, Grund-, Hundesteuer …),
+  Anteile an Einkommen- und Umsatzsteuer, Schlüsselzuweisungen und weitere Zuweisungen von Land, Bund und EU,
+  Gebühren und Entgelte (z. B. für Reisepässe), Kostenerstattungen und Finanzerträge, bis hinunter zu den
+  Einzelposten aus den Erläuterungen.
+* **Wohin das Geld geht:** Aufwendungen nach Art (Personal, Transfers, Mieten …), Produktbereich und Einzelposten.
+* **Steckbrief je Produktgruppe:** Aufgabe, Zielgruppe, Rechtsgrundlage und Ziele, die Produkte mit Kosten und
+  Kennzahlen (z. B. 144 Grundschulen mit 39.280 Schüler\*innen im Plan 2026), Investitionsmaßnahmen und die
+  Erläuterungen der Stadt zu jeder Zeile.
+* **Dezernate & Ämter, Investitionen, Plan & Ist:** dieselben Zahlen nach Organisation, rund 1.500
+  Investitionsmaßnahmen aus allen Haushaltsplänen und für jedes Jahr mit Rechnungsergebnis der Vergleich mit dem Plan.
 * **Offene Daten:** alle Tabellen als CSV in [`data/`](data).
 
 ## Auf einen Blick
@@ -64,7 +69,11 @@ Alle Beträge in Euro. Erträge und Aufwendungen sind **positiv** angegeben.
 | [`ueberblick.csv`](data/ueberblick.csv) | Erträge, Aufwendungen, Jahresergebnis und Steuern der Stadt je Fassung, Jahr und Typ | 53 |
 | [`ergebnisplan.csv`](data/ergebnisplan.csv) | Teilergebnispläne je Produktbereich, Produktgruppe, Ertrags-/Aufwandsart und Jahr | 41.941 |
 | [`aemter.csv`](data/aemter.csv) | dieselben Zahlen je Dezernat und Amt | 30.473 |
-| [`investitionen.csv`](data/investitionen.csv) | Investitionsmaßnahmen über der Wertgrenze (nur CSV-Fassungen 2016/2017 und 2018) | 6.541 |
+| [`investitionen.csv`](data/investitionen.csv) | Investitionsmaßnahmen über der Wertgrenze je Finanzplanzeile und Jahr, aus allen Haushaltsplänen | 29.375 |
+| [`posten.csv`](data/posten.csv) | Einzelposten aus den Tabellen der Erläuterungen (Steuerarten, Zuweisungen, Zuschüsse, Umlagen …) mit Herkunft (`quelle`) | 10.981 |
+| [`erlaeuterungen.csv`](data/erlaeuterungen.csv) | Erläuterungstexte der Stadt je Produktgruppe, Plan und Zeile (ab HH 2019) | 3.366 |
+| [`steckbriefe.csv`](data/steckbriefe.csv) | Aufgabe, Zielgruppe, Rechtsgrundlage, Ziele und Beschreibung je Produktgruppe und Produkt (Band 3, ab HH 2020/2021) | 1.393 |
+| [`kennzahlen.csv`](data/kennzahlen.csv) | Kennzahlen je Produkt (Schulen, Schüler\*innen, OGS-Plätze, Einsätze …) sowie Kosten und Leistungen (Band 3) | 56.133 |
 | [`kontrolle.csv`](data/kontrolle.csv) | Jahresergebnis laut Gesamtergebnisplan gegen die Summe der ausgelesenen Teilpläne | 40 |
 
 Wichtige Spalten:
@@ -74,6 +83,11 @@ Wichtige Spalten:
 * `typ`: `Ist` (Rechnungsergebnis), `Ist (vorläufig)` oder `Plan` (Ansatz bzw. Mittelfristplanung).
 * `art`: `Ertrag`, `Aufwand` oder `Intern`. Interne Leistungsbeziehungen (Zeile 27) sind Verrechnungen zwischen Ämtern
   und heben sich stadtweit auf.
+* `quelle` (in `posten.csv`): `Eigene Steuern`, `Anteil an Bundes-/Landessteuern`, `Land NRW`, `Bund`, `EU`,
+  `Sonstige Zuwendungen`, `Gebühren und Entgelte`, `Kostenerstattungen`, `Finanzerträge` oder `Sonstige Erträge`,
+  nach Zeile und Bezeichnung zugeordnet. Aufwandsposten haben keine Quelle.
+* `schluessel` (in `kennzahlen.csv`): vereinheitlichte Bezeichnung, damit dieselbe Kennzahl über mehrere Band-3-Fassungen
+  verbunden werden kann (z. B. „Schüler/innen“ und „Schüler\*innen“).
 
 ## Wie die PDFs ausgelesen werden
 
@@ -85,6 +99,16 @@ Wichtige Spalten:
    eine Zwischensumme nicht, ist die Zwischensumme im PDF falsch gedruckt. Das wird als Hinweis ausgegeben (bisher
    einmal: HH 2027/2028, Amt 37, Zeile 26 im Jahr 2028).
 4. Die Summe aller Produktgruppen wird mit dem Gesamtergebnisplan der Stadt verglichen (`kontrolle.csv`).
+5. **Investitionen** (Teilfinanzplan B, Band 1): Jede Maßnahme wird gegen ihren Saldo geprüft. Bei rund 3.000 Zeilen je
+   Plan passen bisher zwei nicht; eine davon (HH 2022, 4050-0301-0-0001) ist im PDF falsch gedruckt.
+6. **Erläuterungen** (Band 1): der Text zu jeder Zeile, dazu die Tabellen darin als Einzelposten. Die Spalten werden
+   über die Lage der Jahreszahlen im Kopf zugeordnet, umbrochene Bezeichnungen wieder zusammengesetzt und Summenzeilen
+   verworfen. Die Steuerposten der Produktgruppe 1601 ergeben die Summe der Zeile 1 auf 1 % genau.
+7. **Steckbriefe und Kennzahlen** (Band 3): Aufgabe, Ziele und Kennzahlen je Produktgruppe und Produkt.
+
+Die Herkunft der Erträge in der App teilt die Steuern (Zeile 1) nach den Einzelposten der Produktgruppe 1601 auf und
+nimmt die Schlüsselzuweisungen aus Zeile 2 heraus. Für Ist-Jahre wird die Aufteilung aus dem Plan auf die Ist-Summe
+übertragen; vor 2019 gibt es keine Aufteilung.
 
 ### Kontrolle
 
@@ -106,14 +130,15 @@ make site    # GitHub-Pages-Fassung (stlite) lokal: http://localhost:8000
 make test    # Tests
 ```
 
-Die App liest nur `data/`. Der Workflow [`pages.yml`](.github/workflows/pages.yml) kopiert `site/index.html`,
-`streamlit_app.py` und `data/` auf GitHub Pages; stlite lädt dort Python (Pyodide) und Streamlit in den Browser.
+Die App liest nur `data/`. Der Workflow [`pages.yml`](.github/workflows/pages.yml) kopiert `site/index.html` und
+`streamlit_app.py` auf GitHub Pages und legt `data/` gzip-komprimiert daneben (rund 2,3 MB statt 28 MB); stlite lädt
+dort Python (Pyodide) und Streamlit in den Browser.
 
 ## Quellen und Lizenz
 
 * [Haushaltsplan 2016/2017 Stadt Köln](https://www.offenedaten-koeln.de/dataset/haushaltsplan-2016-2017-stadt-koeln) (CSV)
 * [Haushaltsplan Köln 2018](https://www.offenedaten-koeln.de/dataset/haushaltsplan-koeln-2018) (CSV)
-* [Haushaltspläne 2019 bis 2027/2028](https://www.stadt-koeln.de/artikel/60791/index.html) (PDF, Band 1 und Band 2;
+* [Haushaltspläne 2019 bis 2027/2028](https://www.stadt-koeln.de/artikel/60791/index.html) (PDF, Band 1 bis 3;
   die genauen Dateien stehen in [`config.py`](src/koeln_haushalt/config.py))
 
 CSV-Daten: Stadt Köln, [Datenlizenz Deutschland – Zero – Version 2.0](https://www.govdata.de/dl-de/zero-2-0). Die

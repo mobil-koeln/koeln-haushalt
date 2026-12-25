@@ -17,7 +17,10 @@ REPO = "https://github.com/mobil-koeln/koeln-haushalt"
 QUELLEN = {
     "HH 2016/2017": "https://www.offenedaten-koeln.de/dataset/haushaltsplan-2016-2017-stadt-koeln",
     "HH 2018": "https://www.offenedaten-koeln.de/dataset/haushaltsplan-koeln-2018",
+    "HH 2019 bis HH 2027/2028 (PDF)": "https://www.stadt-koeln.de/artikel/60791/index.html",
 }
+TYPEN = ["Ist", "Ist (vorläufig)", "Plan"]
+TYP_DECKKRAFT = alt.Scale(domain=TYPEN, range=[1.0, 0.75, 0.45])
 ROT, GRAU, GRUEN = "#E2001A", "#8B949E", "#2DA44E"
 # Achsen in Mio. € mit deutschem Tausenderpunkt (Vega-Ausdruck, läuft im Browser)
 MIO_ACHSE = alt.Axis(labelExpr="replace(format(datum.value / 1e6, ',.0f'), ',', '.')")
@@ -36,8 +39,8 @@ def lade(name: str) -> pd.DataFrame:
 
 
 def beste_fassung(ueberblick: pd.DataFrame) -> pd.DataFrame:
-    """Je Jahr die belastbarste Zahl: das Ist, sonst der Plan aus der neuesten Fassung."""
-    df = ueberblick.assign(rang=(ueberblick["typ"] == "Ist").astype(int))
+    """Je Jahr die belastbarste Zahl: das Ist, sonst das vorläufige Ist, sonst der Plan aus der neuesten Fassung."""
+    df = ueberblick.assign(rang=ueberblick["typ"].map({"Ist": 2, "Ist (vorläufig)": 1}).fillna(0))
     df = df.sort_values(["jahr", "rang", "stand"]).groupby("jahr").tail(1)
     return df.drop(columns="rang").sort_values("jahr").reset_index(drop=True)
 
@@ -76,22 +79,25 @@ jahre = beste["jahr"].tolist()
 
 st.title("Haushalt Köln")
 st.markdown(
-    "Woher hat die Stadt Köln ihr Geld, wofür gibt sie es aus und was investiert sie? Ein offenes Datenprodukt aus den "
-    "Haushaltsplänen **2016/2017** und **2018**, die die Stadt als CSV im "
-    "[Open-Data-Portal](https://www.offenedaten-koeln.de) veröffentlicht. "
+    "Woher hat die Stadt Köln ihr Geld, wofür gibt sie es aus und was investiert sie? Ein offenes Datenprodukt aus allen "
+    "Haushaltsplänen von **2016/2017** bis **2027/2028**: die ersten beiden als CSV aus dem "
+    "[Open-Data-Portal](https://www.offenedaten-koeln.de), alle späteren aus den "
+    "[PDF-Haushaltsplänen](https://www.stadt-koeln.de/artikel/60791/index.html) ausgelesen und gegen die Summen der "
+    "Stadt geprüft. "
     f"Code und Daten: [{REPO.removeprefix('https://')}]({REPO})."
 )
 
 with st.sidebar:
     st.header("Auswahl")
-    jahr = st.selectbox("Jahr", jahre, index=jahre.index(2018) if 2018 in jahre else len(jahre) - 1)
+    jahr = st.selectbox("Jahr", jahre, index=jahre.index(2026) if 2026 in jahre else len(jahre) - 1)
     zeile = beste[beste["jahr"] == jahr].iloc[0]
     stand, typ = zeile["stand"], zeile["typ"]
     st.caption(f"Zahlen für {jahr}: **{typ}** aus dem Haushaltsplan **{stand.removeprefix('HH ')}**.")
     st.divider()
     st.caption(
-        "**Ist** = Rechnungsergebnis, **Plan** = beschlossener Ansatz bzw. Planung für Folgejahre. "
-        "Neuere Daten als der Haushaltsplan 2018 gibt es im Portal nicht als CSV."
+        "**Ist** = Rechnungsergebnis, **Plan** = beschlossener Ansatz bzw. Mittelfristplanung. Ein Ist gibt es für "
+        "2014, 2016, 2017, 2018, 2020, 2021 (vorläufig), 2023 und 2025; für die übrigen Jahre steht der Plan aus der "
+        "neuesten Fassung."
     )
 
 c1, c2, c3, c4 = st.columns(4)
@@ -121,7 +127,7 @@ with tab_ueber:
             xOffset="art:N",
             y=alt.Y("eur:Q", title="Mio. €", axis=MIO_ACHSE),
             color=alt.Color("art:N", title=None, scale=alt.Scale(domain=["Erträge", "Aufwendungen"], range=[GRUEN, ROT])),
-            opacity=alt.Opacity("typ:N", title=None, sort=["Ist", "Plan"], scale=alt.Scale(domain=["Ist", "Plan"], range=[1.0, 0.5])),
+            opacity=alt.Opacity("typ:N", title=None, sort=TYPEN, scale=TYP_DECKKRAFT),
             tooltip=["jahr:O", "art:N", "typ:N", alt.Tooltip("text:N", title="Betrag"), alt.Tooltip("stand:N", title="Fassung")],
         )
         .properties(height=340)
@@ -136,7 +142,7 @@ with tab_ueber:
             x=JAHR_ACHSE,
             y=alt.Y("ergebnis_eur:Q", title="Jahresergebnis (Mio. €)", axis=MIO_ACHSE),
             color=alt.Color("vorzeichen:N", legend=None, scale=alt.Scale(domain=[True, False], range=[GRUEN, ROT])),
-            opacity=alt.Opacity("typ:N", title=None, sort=["Ist", "Plan"], scale=alt.Scale(domain=["Ist", "Plan"], range=[1.0, 0.5])),
+            opacity=alt.Opacity("typ:N", title=None, sort=TYPEN, scale=TYP_DECKKRAFT),
             tooltip=["jahr:O", "typ:N", alt.Tooltip("text:N", title="Ergebnis"), alt.Tooltip("stand:N", title="Fassung")],
         )
         .properties(height=220)
@@ -240,7 +246,9 @@ with tab_invest:
     st.subheader("Investitionsmaßnahmen")
     st.markdown(
         "Einzelmaßnahmen über der Wertgrenze aus dem Teilfinanzplan: Baumaßnahmen, Grundstücke und Ausstattung. "
-        "Gezeigt sind die **Ansätze** (Plan) bzw. das Ist; Verpflichtungsermächtigungen sind herausgerechnet."
+        "Gezeigt sind die **Ansätze** (Plan) bzw. das Ist; Verpflichtungsermächtigungen sind herausgerechnet. "
+        "**Nur aus den CSV-Fassungen 2016/2017 und 2018** (Jahre 2014 bis 2022): In den PDFs ab 2019 sind die "
+        "Maßnahmen über mehrere Zeilen umbrochen und noch nicht verlässlich auslesbar."
     )
     inv_stand = st.radio("Fassung", sorted(investitionen["stand"].unique()), index=1, horizontal=True)
     inv = investitionen[(investitionen["stand"] == inv_stand) & (investitionen["art"] == "Ansatz")]
@@ -310,25 +318,36 @@ with tab_invest:
 # ---------------------------------------------------------------------------- Plan & Ist
 
 with tab_plan:
-    st.subheader("Plan gegen Ist 2016")
+    ist_jahre = ueberblick[ueberblick["typ"].str.startswith("Ist")][["jahr", "stand", "typ"]].sort_values("jahr")
+    # Zu jedem Ist-Jahr der Plan aus der letzten älteren Fassung, die das Jahr als Plan enthält
+    paare = []
+    for _, r in ist_jahre.iterrows():
+        plaene = ueberblick[(ueberblick["jahr"] == r["jahr"]) & (ueberblick["typ"] == "Plan") & (ueberblick["stand"] < r["stand"])]
+        if len(plaene):
+            paare.append((int(r["jahr"]), r["stand"], r["typ"], plaene["stand"].max()))
+    st.subheader("Plan gegen Ist")
+    ist_jahr = st.selectbox("Jahr mit Rechnungsergebnis", [p[0] for p in paare], index=len(paare) - 1)
+    _, ist_stand, ist_typ, plan_stand = next(p for p in paare if p[0] == ist_jahr)
     st.markdown(
-        "Der Haushaltsplan 2016/2017 enthält den **Plan 2016**, der Haushaltsplan 2018 das **Ist 2016**. "
-        "Der Vergleich zeigt, wo die Stadt anders gewirtschaftet hat als geplant."
+        f"Der Haushaltsplan **{plan_stand.removeprefix('HH ')}** enthält den **Plan {ist_jahr}**, der Haushaltsplan "
+        f"**{ist_stand.removeprefix('HH ')}** das **{ist_typ} {ist_jahr}**. Der Vergleich zeigt, wo die Stadt anders "
+        "gewirtschaftet hat als geplant."
     )
-    plan = ergebnisplan[(ergebnisplan["stand"] == "HH 2016/2017") & (ergebnisplan["jahr"] == 2016)]
-    ist = ergebnisplan[(ergebnisplan["stand"] == "HH 2018") & (ergebnisplan["jahr"] == 2016)]
-    gruppe = ["produktbereich_nr", "produktbereich"]
-    vergleich = netto(plan, gruppe).merge(netto(ist, gruppe), on=gruppe, suffixes=("_plan", "_ist"))
+    plan = ergebnisplan[(ergebnisplan["stand"] == plan_stand) & (ergebnisplan["jahr"] == ist_jahr)]
+    ist = ergebnisplan[(ergebnisplan["stand"] == ist_stand) & (ergebnisplan["jahr"] == ist_jahr)]
+    gruppe = ["produktbereich_nr"]
+    namen_pb = ergebnisplan.drop_duplicates("produktbereich_nr", keep="last").set_index("produktbereich_nr")["produktbereich"]
+    vergleich = netto(plan, gruppe).merge(netto(ist, gruppe), on=gruppe, how="outer", suffixes=("_plan", "_ist")).fillna(0)
     p1, p2, p3 = st.columns(3)
     for spalte_v, titel, ziel in [("ertrag", "Erträge", p1), ("aufwand", "Aufwendungen", p2)]:
         diff = vergleich[f"{spalte_v}_ist"].sum() - vergleich[f"{spalte_v}_plan"].sum()
-        ziel.metric(f"{titel} 2016 (Ist)", mio(vergleich[f"{spalte_v}_ist"].sum()), delta=f"{mio(diff)} gegenüber Plan",
-                    delta_color="normal" if spalte_v == "ertrag" else "inverse")
-    u_plan = ueberblick[(ueberblick["stand"] == "HH 2016/2017") & (ueberblick["jahr"] == 2016)]["ergebnis_eur"].iloc[0]
-    u_ist = ueberblick[(ueberblick["stand"] == "HH 2018") & (ueberblick["jahr"] == 2016)]["ergebnis_eur"].iloc[0]
-    p3.metric("Jahresergebnis 2016 (Ist)", mio(u_ist), delta=f"{mio(u_ist - u_plan)} gegenüber Plan")
+        ziel.metric(f"{titel} {ist_jahr} ({ist_typ})", mio(vergleich[f"{spalte_v}_ist"].sum()),
+                    delta=f"{mio(diff)} gegenüber Plan", delta_color="normal" if spalte_v == "ertrag" else "inverse")
+    wert = lambda st_, typ_: ueberblick[(ueberblick["stand"] == st_) & (ueberblick["jahr"] == ist_jahr) & (ueberblick["typ"] == typ_)]["ergebnis_eur"].iloc[0]
+    u_plan, u_ist = wert(plan_stand, "Plan"), wert(ist_stand, ist_typ)
+    p3.metric(f"Jahresergebnis {ist_jahr} ({ist_typ})", mio(u_ist), delta=f"{mio(u_ist - u_plan)} gegenüber Plan")
 
-    vergleich["bereich"] = vergleich["produktbereich_nr"] + " " + vergleich["produktbereich"]
+    vergleich["bereich"] = vergleich["produktbereich_nr"] + " " + vergleich["produktbereich_nr"].map(namen_pb)
     vergleich["abweichung"] = vergleich["zuschuss_ist"] - vergleich["zuschuss_plan"]
     vergleich["text"] = vergleich["abweichung"].map(mio)
     chart = (
@@ -343,23 +362,33 @@ with tab_plan:
         .properties(height=26 * len(vergleich))
     )
     st.altair_chart(chart, width="stretch")
-    st.caption("Rot: Bereich hat netto mehr gebraucht als geplant. Grün: weniger gebraucht oder mehr eingenommen.")
+    st.caption(
+        "Rot: Bereich hat netto mehr gebraucht als geplant. Grün: weniger gebraucht oder mehr eingenommen. "
+        "In den Ist-Spalten der PDFs fehlen teils kleinere Buchungen in den Teilplänen (siehe Daten & Quellen)."
+    )
 
     st.subheader("Wie sich die Planung verändert hat")
-    st.markdown("Für 2017 bis 2020 gibt es Planzahlen aus beiden Fassungen. Hier das geplante Jahresergebnis im Vergleich.")
-    gemeinsam = ueberblick[(ueberblick["typ"] == "Plan") & ueberblick["jahr"].between(2017, 2020)]
-    chart = (
-        alt.Chart(gemeinsam.assign(text=gemeinsam["ergebnis_eur"].map(mio)))
-        .mark_bar()
-        .encode(
-            x=JAHR_ACHSE,
-            xOffset="stand:N",
-            y=alt.Y("ergebnis_eur:Q", title="geplantes Jahresergebnis (Mio. €)", axis=MIO_ACHSE),
-            color=alt.Color("stand:N", title="Fassung", scale=alt.Scale(range=[GRAU, ROT])),
-            tooltip=["jahr:O", "stand:N", alt.Tooltip("text:N", title="Ergebnis")],
-        )
-        .properties(height=260)
+    st.markdown(
+        "Jede Linie ist ein Haushaltsplan mit seiner Planung für die folgenden Jahre, die Punkte sind die "
+        "Rechnungsergebnisse. So sieht man, wie weit Plan und Wirklichkeit auseinanderliegen und wie oft nachgesteuert wurde."
     )
+    linien = ueberblick[ueberblick["typ"] == "Plan"].assign(text=lambda d: d["ergebnis_eur"].map(mio))
+    punkte = ueberblick[ueberblick["typ"] != "Plan"].assign(text=lambda d: d["ergebnis_eur"].map(mio))
+    basis_tt = ["stand:N", "jahr:O", "typ:N", alt.Tooltip("text:N", title="Jahresergebnis")]
+    chart = (
+        alt.Chart(linien)
+        .mark_line(point=alt.OverlayMarkDef(size=25), strokeWidth=1.5)
+        .encode(
+            x=alt.X("jahr:O", title=None, axis=alt.Axis(labelAngle=0)),
+            y=alt.Y("ergebnis_eur:Q", title="Jahresergebnis (Mio. €)", axis=MIO_ACHSE),
+            color=alt.Color("stand:N", title="Haushaltsplan", scale=alt.Scale(scheme="viridis")),
+            tooltip=basis_tt,
+        )
+        + alt.Chart(punkte).mark_point(filled=True, size=140, color="#111", shape="diamond").encode(
+            x="jahr:O", y="ergebnis_eur:Q", tooltip=basis_tt
+        )
+        + alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color="#999").encode(y="y:Q")
+    ).properties(height=380)
     st.altair_chart(chart, width="stretch")
 
 # ---------------------------------------------------------------------------- Daten
@@ -368,27 +397,49 @@ with tab_daten:
     st.subheader("Daten herunterladen")
     beschreibung = {
         "ueberblick": "Erträge, Aufwendungen, Jahresergebnis und Steuern der ganzen Stadt je Fassung und Jahr",
-        "ergebnisplan": "Teilergebnispläne: Betrag je Produktbereich, Teilplan, Ertrags-/Aufwandsart und Jahr",
+        "ergebnisplan": "Teilergebnispläne: Betrag je Produktbereich, Produktgruppe, Ertrags-/Aufwandsart und Jahr",
         "aemter": "dieselben Zahlen je Dezernat und Amt",
-        "investitionen": "Investitionsmaßnahmen über der Wertgrenze je Finanzplanzeile und Jahr",
+        "investitionen": "Investitionsmaßnahmen über der Wertgrenze je Finanzplanzeile und Jahr (nur CSV-Fassungen)",
+        "kontrolle": "Jahresergebnis laut Gesamtergebnisplan der Stadt gegen die Summe der ausgelesenen Teilpläne",
     }
     for name, text in beschreibung.items():
         # Links statt st.download_button: Der Download-Button scheitert unter stlite im Browser.
         st.markdown(f"* [**{name}.csv**]({REPO}/raw/main/data/{name}.csv): {text}")
 
+    st.subheader("Kontrolle gegen die Summen der Stadt")
+    kontrolle = lade("kontrolle")
+    st.markdown(
+        "Jede ausgelesene PDF-Tabelle wird gegen ihre eigenen Summenzeilen geprüft. Zusätzlich vergleicht diese Tabelle "
+        "das Jahresergebnis der ganzen Stadt aus dem Gesamtergebnisplan mit der Summe aller Teilpläne. Bei den Planjahren "
+        "liegt der Unterschied bei wenigen Euro (Rundung). Größere Unterschiede stehen so in den PDFs der Stadt: In den "
+        "Ist-Spalten fehlen Buchungen in den Teilplänen, und im Haushalt 2025/2026 fehlt für 2027 bis 2029 der "
+        "Produktbereich 18 (Bezirksorientierte Mittel) als Teilplan."
+    )
+    st.dataframe(
+        kontrolle.rename(columns={"stand": "Fassung", "jahr": "Jahr", "typ": "Typ",
+                                  "jahresergebnis_amtlich_eur": "amtlich (€)", "jahresergebnis_teilplaene_eur": "Teilpläne (€)",
+                                  "differenz_eur": "Differenz (€)"}),
+        hide_index=True,
+        width="stretch",
+        column_config={c: st.column_config.NumberColumn(format="%.0f") for c in ["amtlich (€)", "Teilpläne (€)", "Differenz (€)"]},
+    )
+
     st.subheader("Quellen und Lizenz")
     st.markdown(
         "\n".join(f"* [{stand_q}]({url})" for stand_q, url in QUELLEN.items())
-        + "\n\nDaten: Stadt Köln, [Datenlizenz Deutschland – Zero – Version 2.0](https://www.govdata.de/dl-de/zero-2-0). "
-        f"Aufbereitung und App: [mobil-koeln/koeln-haushalt]({REPO}), MIT-Lizenz."
+        + "\n\nDaten: Stadt Köln, [Datenlizenz Deutschland – Zero – Version 2.0](https://www.govdata.de/dl-de/zero-2-0) "
+        "für die CSV-Daten; die Haushaltspläne sind amtliche Veröffentlichungen der Stadt Köln. "
+        f"Aufbereitung und App: [mobil-koeln/koeln-haushalt]({REPO}), MIT-Lizenz. Inoffiziell."
     )
     st.subheader("Was man wissen sollte")
     st.markdown(
-        "* Beträge sind Euro. **Erträge und Aufwendungen sind positiv** angegeben; in den Rohdaten der Stadt stehen "
-        "Erträge mit Minuszeichen.\n"
-        "* Ein **Ist** gibt es nur für 2014 (HH 2016/2017) und 2016 (HH 2018). Alle anderen Jahre sind Planzahlen.\n"
-        "* Die Stadt veröffentlicht neuere Haushaltspläne nur als PDF, nicht als CSV. Deshalb endet die Reihe mit der "
-        "Planung bis 2021.\n"
+        "* Beträge sind Euro. **Erträge und Aufwendungen sind positiv** angegeben.\n"
+        "* **Ist** gibt es für 2014, 2016, 2017, 2018, 2020, 2021 (vorläufig), 2023 und 2025. Alle anderen Jahre sind "
+        "Planzahlen; für 2019, 2022 und 2024 hat die Stadt das Rechnungsergebnis in keinem Haushaltsplan abgedruckt.\n"
+        "* Ab 2019 stammen die Zahlen aus den PDF-Haushaltsplänen. Ausgelesen werden die Teilergebnispläne je "
+        "Produktgruppe (Band 1) und je Amt (Band 2 bzw. Band 1 ab 2025/2026).\n"
+        "* Die Produktgruppen und Ämter wurden über die Jahre teils neu zugeschnitten; Namen und Nummern sind so "
+        "übernommen, wie sie im jeweiligen Plan stehen.\n"
         "* **Interne Leistungsbeziehungen** (Zeile 27) sind Verrechnungen zwischen Ämtern. Sie fließen in den "
         "Zuschussbedarf eines Bereichs ein, nicht aber in die Summen der ganzen Stadt."
     )

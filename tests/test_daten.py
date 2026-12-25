@@ -35,7 +35,8 @@ def test_plan_2017_in_beiden_fassungen_gleich(ueberblick):
 def test_interne_leistungen_heben_sich_auf():
     df = pd.read_csv(DATA / "ergebnisplan.csv")
     intern = df[df["art"] == "Intern"].groupby(["stand", "jahr"])["betrag_eur"].sum()
-    assert intern.abs().max() < 1
+    # Die PDFs runden jede Zeile auf ganze Euro; über rund 100 Teilpläne bleiben so wenige hundert Euro Rest.
+    assert intern.abs().max() < 1_000
 
 
 def test_aemter_und_produkte_ergeben_dieselbe_summe():
@@ -46,3 +47,21 @@ def test_aemter_und_produkte_ergeben_dieselbe_summe():
         index="Intern", level="art"
     )
     assert rel.max() < 0.001, rel.sort_values().tail()
+
+
+def test_teilplaene_ergeben_den_gesamtergebnisplan():
+    """Planjahre müssen auf wenige Euro zum amtlichen Gesamtergebnisplan passen. Bekannte Ausnahmen der Stadt:
+    Ist-Spalten (dort fehlen Buchungen in den Teilplänen) und HH 2025/2026 ab 2027 (Produktbereich 18 ohne Teilplan)
+    sowie der fortgeschriebene Plan 2018 im HH 2019."""
+    k = pd.read_csv(DATA / "kontrolle.csv")
+    ausnahmen = (k["typ"] != "Plan") | ((k["stand"] == "HH 2025/2026") & (k["jahr"] >= 2027)) | (
+        (k["stand"] == "HH 2019") & (k["jahr"] == 2018)
+    )
+    assert k.loc[~ausnahmen, "differenz_eur"].abs().max() <= 20
+    assert len(k) >= 40
+
+
+def test_pdf_jahre_vorhanden(ueberblick):
+    staende = set(ueberblick.index.get_level_values("stand"))
+    assert {"HH 2019", "HH 2020/2021", "HH 2022", "HH 2023/2024", "HH 2025/2026", "HH 2027/2028"} <= staende
+    assert ueberblick.loc[("HH 2027/2028", 2025, "Ist"), "ergebnis_eur"] == pytest.approx(-667_154_215, abs=1)

@@ -46,9 +46,32 @@ AUSGABEN = (
     ),
 )
 
-# Zeilen des NKF-Teilergebnisplans (Muster NRW). Erträge stehen in den Rohdaten mit negativem Vorzeichen.
-ERTRAG_ZEILEN = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 19})
-AUFWAND_ZEILEN = frozenset({11, 12, 13, 14, 15, 16, 20})
+# Zeilen des NKF-Teilergebnisplans (Muster NRW). Erträge stehen in den CSV-Rohdaten mit negativem Vorzeichen.
+# Summenzeilen (10, 17, 18, 21, 22, 25, 26, 29) werden nicht gespeichert, sondern beim PDF-Einlesen geprüft.
+ZEILEN = {
+    1: "Steuern und ähnliche Abgaben",
+    2: "Zuwendungen und allg. Umlagen",
+    3: "sonstige Transfererträge",
+    4: "öffentl.rechtl. Leistungsentgelte",
+    5: "privatrechtl. Leistungsentgelte",
+    6: "Kostenerstattungen und Umlagen",
+    7: "sonstige ordentliche Erträge",
+    8: "aktivierte Eigenleistungen",
+    9: "Bestandsveränderungen",
+    11: "Personalaufwendungen",
+    12: "Versorgungsaufwendungen",
+    13: "Aufwendungen für Sach- und Dienstleistungen",
+    14: "Bilanzielle Abschreibungen",
+    15: "Transferaufwendungen",
+    16: "sonstige ordentl. Aufwendungen",
+    19: "Finanzerträge",
+    20: "Zinsen und sonst. Finanzaufwendungen",
+    23: "außerordentliche Erträge",
+    24: "außerordentliche Aufwendungen",
+    27: "Interne Leistungsbeziehung (Aufwand / (-) Ertrag)",
+}
+ERTRAG_ZEILEN = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 19, 23})
+AUFWAND_ZEILEN = frozenset({11, 12, 13, 14, 15, 16, 20, 24})
 INTERN_ZEILEN = frozenset({27})
 
 # Zeilen des Teilfinanzplans B (Investitionen), wie sie in der Finanzrechnung der Stadt beschriftet sind.
@@ -60,3 +83,37 @@ INVEST_ZEILEN = {
     5: ("Auszahlungen für den Erwerb von beweglichem Anlagevermögen", "Auszahlung"),
 }
 INVEST_ART = {"PLAN": "Ansatz", "VE": "Verpflichtungsermächtigung"}
+
+
+# ---------------------------------------------------------------------------- PDF-Haushaltspläne ab 2019
+# Ab dem Haushalt 2019 gibt es keine CSVs mehr, nur die gedruckten Haushaltspläne als PDF.
+# "produkt": Teilergebnispläne je Produktgruppe, "amt": Teilergebnispläne je Amt (Amtssummen).
+PDF_URL = "https://www.stadt-koeln.de/mediaasset/content/pdf20/"
+PDF_SEITE = "https://www.stadt-koeln.de/artikel/60791/index.html"
+
+
+@dataclass(frozen=True)
+class PdfBand:
+    stand: str
+    datei: str  # Pfad unter PDF_URL
+    inhalt: frozenset[str]
+
+    @property
+    def name(self) -> str:
+        return self.datei.replace("/", "_")
+
+
+PDF_BAENDE = (
+    PdfBand("HH 2019", "hpl_2019_band_1_final.pdf", frozenset({"produkt"})),
+    PdfBand("HH 2019", "hpl_2019_band_2_final.pdf", frozenset({"amt"})),
+    PdfBand("HH 2020/2021", "haushaltsplan_2020-2021_band_1.pdf", frozenset({"produkt"})),
+    PdfBand("HH 2020/2021", "haushaltsplan_2020-2021_band_2.pdf", frozenset({"amt"})),
+    PdfBand("HH 2022", "2022/1_hpl_2022_band1_final_nach_bezr.pdf", frozenset({"produkt"})),
+    PdfBand("HH 2022", "2022/2_hpl_2022_band2.pdf", frozenset({"amt"})),
+    PdfBand("HH 2023/2024", "2022/haushaltsplan_2023_2023_band_1_produktbereiche_01-06_neu.pdf", frozenset({"produkt"})),
+    PdfBand("HH 2023/2024", "2022/band_1_produktbereiche_07-18.pdf", frozenset({"produkt"})),
+    PdfBand("HH 2023/2024", "2022/band_2.pdf", frozenset({"amt"})),
+    PdfBand("HH 2025/2026", "1_hpl_2025_2026_band_1_teil_1.pdf", frozenset({"produkt"})),
+    PdfBand("HH 2025/2026", "2_hpl_2025_2026_band_1_teil_2.pdf", frozenset({"produkt", "amt"})),
+    PdfBand("HH 2027/2028", "hpl__band_1_final.pdf", frozenset({"produkt", "amt"})),
+)

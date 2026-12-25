@@ -19,10 +19,10 @@ def app() -> AppTest:
 def test_startet_mit_kennzahlen(app):
     assert app.title[0].value == "Haushalt Köln"
     werte = {m.label: m.value for m in app.metric}
-    assert werte["Erträge 2018"].endswith("Mio. €")
+    assert werte["Erträge 2026"].endswith("Mio. €")
 
 
-@pytest.mark.parametrize("jahr", [2014, 2016, 2021])
+@pytest.mark.parametrize("jahr", list(range(2014, 2032)))
 def test_jedes_jahr_laeuft(app, jahr):
     app.sidebar.selectbox[0].select(jahr).run()
     assert not app.exception, app.exception
@@ -35,3 +35,12 @@ def test_masse_und_suche(app):
             radio.set_value("Zuschussbedarf (Aufwand − Ertrag)").run()
     app.text_input[0].input("Schule").run()
     assert not app.exception, app.exception
+
+
+def test_plan_gegen_ist_fuer_alle_jahre(app):
+    auswahl = next(s for s in app.selectbox if s.label == "Jahr mit Rechnungsergebnis")
+    optionen = [int(o) for o in auswahl.options]
+    assert {2016, 2017, 2018, 2020, 2021, 2023, 2025} <= set(optionen)
+    for jahr in optionen:
+        auswahl.select(jahr).run()
+        assert not app.exception, (jahr, app.exception)

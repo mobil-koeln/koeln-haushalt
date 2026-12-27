@@ -52,7 +52,7 @@ def bauen() -> dict[str, pd.DataFrame]:
             invest, invest_hinweise = finanzplan.investitionen(text)
             teile["investitionen"].append(invest.assign(stand=band.stand))
             hinweise += [f"{band.stand} ({band.name}) Investitionen: {h}" for h in invest_hinweise]
-            erlaeuterungen.append(finanzplan.erlaeuterungen(text).assign(stand=band.stand))
+            erlaeuterungen.append(finanzplan.erlaeuterungen(text, pdf_pfad(band.name)).assign(stand=band.stand))
         gelesen = pdf.lies_text(text, band.inhalt)
         print(f"{band.stand}: {band.name}: {len(gelesen)} Teilergebnispläne")
         for art, ziel in (("produkt", "ergebnisplan"), ("amt", "aemter")):
@@ -67,6 +67,11 @@ def bauen() -> dict[str, pd.DataFrame]:
     # Nullzeilen tragen nichts bei und machen die Dateien nur größer.
     tabellen = {name: df[df["betrag_eur"] != 0].reset_index(drop=True) for name, df in tabellen.items()}
     tabellen["investitionen"]["teilplan_nr"] = tabellen["investitionen"]["teilplan_nr"].astype(str).str.zfill(4)
+    # Der Haushalt 2025/2026 besteht aus zwei PDFs, die beide die Maßnahmen aufführen. Bei einigen weicht nur der bisher
+    # bereitgestellte Betrag ab; dann gilt der erste Teil.
+    invest = tabellen["investitionen"]
+    doppelt = invest.duplicated([s for s in invest.columns if s != "bisher_bereitgestellt_eur"])
+    tabellen["investitionen"] = invest[~doppelt]
     spalten = {"ergebnisplan": ["stand", "produktbereich_nr", "produktbereich", "teilplan_nr", "teilplan"],
                "aemter": ["stand", "dezernat", "amt_nr", "amt"]}
     for name, kopf in spalten.items():
@@ -109,8 +114,8 @@ def posten_tabelle(erl: pd.DataFrame) -> pd.DataFrame:
     ]
     df = pd.DataFrame(zeilen).rename(columns={"wert": "betrag_eur"})
     # Summen- und Zwischensummenzeilen der Tabellen würden doppelt zählen
-    summe = df["posten"].str.contains(r"^(?:Zwischen)?[Ss]umme\b|\b(?:Summe|Gesamtsumme|Insgesamt|insgesamt)\b|^Gesamt\b|^$", regex=True)
-    df = df[~summe & (df["betrag_eur"] != 0)].drop_duplicates(["stand", "teilplan_nr", "plan", "zeile_nr", "posten", "jahr"])
+    summe = df["posten"].str.contains(r"^(?:Zwischen)?[Ss]umme\b|\b(?:Summe|Gesamtsumme|Insgesamt|insgesamt)\b|^Gesamt\b|\bSUMME\b|^$", regex=True)
+    df = df[~summe & (df["betrag_eur"] != 0)].drop_duplicates(["stand", "teilplan_nr", "plan", "zeile_nr", "posten", "jahr", "betrag_eur"])
     df["quelle"] = [quelle(a, b, c) for a, b, c in zip(df["plan"], df["zeile_nr"], df["posten"], strict=True)]
     return df.reset_index(drop=True)
 

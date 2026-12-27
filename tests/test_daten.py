@@ -127,3 +127,22 @@ def test_erlaeuterungen_nennen_ausweisgebuehren():
     e = lies("erlaeuterungen")
     b = e[(e["stand"] == "HH 2027/2028") & (e["teilplan_nr"] == "0207") & (e["zeile_nr"] == 4)]
     assert b["text"].str.contains("Reisepässen").any()
+
+
+def test_einzelposten_ergeben_die_gedruckte_summe():
+    # HH 2027/2028, Band 1, S. 596/597: Tabelle über einen Seitenumbruch mit mehrzeiligen Bezeichnungen
+    p = lies("posten")
+    kita = p[(p["stand"] == "HH 2027/2028") & (p["teilplan_nr"] == "0603") & (p["zeile_nr"] == 15)]
+    assert kita.groupby("jahr")["betrag_eur"].sum().to_dict() == {
+        2025: 505_967_602, 2026: 497_175_821, 2027: 516_461_366, 2028: 526_520_829}
+
+
+def test_tabellen_in_erlaeuterungen_haben_ganze_zeilen():
+    e = lies("erlaeuterungen")
+    text = e[(e["stand"] == "HH 2027/2028") & (e["teilplan_nr"] == "0603") & (e["zeile_nr"] == 15)]["text"].item()
+    assert "Zuschuss bilinguale Kitas | 0 (kein Trägerantrag auf Förderung) | 144.000 | 125.000 | 120.000" in text.splitlines()
+
+
+def test_investitionen_ohne_doppelte_zeilen():
+    df = lies("investitionen")
+    assert not df.drop(columns="bisher_bereitgestellt_eur").duplicated().any()

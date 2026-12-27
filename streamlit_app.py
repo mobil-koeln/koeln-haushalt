@@ -9,6 +9,8 @@ from __future__ import annotations
 import gzip
 import html
 import io
+import re
+from collections.abc import Callable
 from pathlib import Path
 
 import altair as alt
@@ -24,7 +26,9 @@ QUELLEN = {
     "Haushaltspläne 2019 bis 2027/2028 (PDF, Band 1 bis 3)": PDF_SEITE,
 }
 TYPEN = ["Ist", "Ist (vorläufig)", "Plan"]
-TYP_DECKKRAFT = alt.Scale(domain=TYPEN, range=[1.0, 0.8, 0.45])
+# Ist kräftig, Plan blass
+TYP_DECKKRAFT = alt.OpacityValue(0.45, condition=[{"test": "datum.typ === 'Ist'", "value": 1},
+                                                  {"test": "datum.typ === 'Ist (vorläufig)'", "value": 0.8}])
 ERTRAG, AUFWAND, LILA, TEXT2 = "#257de0", "#E2001A", "#6a4ce2", "#5f6b7a"
 # Referenzpalette (geprüft auf Farbfehlsichtigkeit, feste Reihenfolge, immer mit Textlabel daneben)
 KATEGORIEN = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#8b95a1"]
@@ -36,7 +40,7 @@ st.set_page_config(page_title="Haushalt Köln", page_icon="🏛️", layout="wid
 st.markdown(
     """
 <style>
-.stApp { background: #f5f6f8; }
+.stApp { background: #f5f6f8; color-scheme: light; }
 [data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid #e6e8eb; }
 [data-testid="stHeader"] { background: transparent; }
 .block-container { padding-top: 3.2rem; max-width: 1320px; }
@@ -44,7 +48,7 @@ st.markdown(
   background: #ffffff; border: 1px solid #e6e8eb; border-radius: 14px;
   padding: 1.1rem 1.25rem 1rem; box-shadow: 0 1px 2px rgba(16,24,40,.04);
 }
-.kopf-titel { font-size: 1.85rem; font-weight: 700; letter-spacing: -.01em; margin: 0; color: #111827; }
+[data-testid="stMarkdownContainer"] p.kopf-titel { line-height: 1.25; font-size: 1.85rem; font-weight: 700; letter-spacing: -.01em; margin: 0; color: #111827; }
 .kopf-unter { color: #5f6b7a; margin: .15rem 0 1rem; font-size: .98rem; }
 .pill { display: inline-block; background: #eef2f7; color: #344054; border-radius: 999px;
         padding: .12rem .6rem; font-size: .78rem; font-weight: 600; margin-right: .35rem; }
@@ -58,7 +62,7 @@ st.markdown(
 .kpi-wert { font-size: 1.5rem; font-weight: 700; color: #111827; margin-top: .15rem; white-space: nowrap; }
 .kpi-sub { font-size: .78rem; color: #5f6b7a; margin-top: .1rem; }
 .kpi-sub.gut { color: #146c2e; } .kpi-sub.schlecht { color: #b42318; }
-.liste { display: flex; flex-direction: column; gap: .55rem; }
+.liste { padding-bottom: .6rem; display: flex; flex-direction: column; gap: .55rem; }
 .liste-zeile { display: grid; grid-template-columns: 1fr auto 3.2rem; column-gap: .75rem; align-items: baseline; }
 .liste-name { font-size: .88rem; color: #111827; overflow: hidden; text-overflow: ellipsis; }
 .liste-name small { display: block; color: #5f6b7a; font-size: .74rem; line-height: 1.25; }
@@ -69,7 +73,43 @@ st.markdown(
 .stapel { display: flex; height: 14px; border-radius: 7px; overflow: hidden; gap: 2px; margin: .2rem 0 .9rem; }
 .feld-label { font-size: .74rem; color: #5f6b7a; text-transform: uppercase; letter-spacing: .04em; font-weight: 600; margin-top: .6rem; }
 .feld-text { font-size: .92rem; color: #1f2937; }
-.hinweis { font-size: .78rem; color: #5f6b7a; margin-top: .5rem; }
+.hinweis { font-size: .78rem; color: #5f6b7a; margin-top: .5rem; padding-bottom: .7rem; }
+/* Anklickbare Listenzeile: ein unsichtbarer Button liegt über der ganzen Zeile (Tastatur und Screenreader inklusive) */
+[class*="st-key-klick_"] { position: relative; border-radius: 8px; gap: 0; }
+[class*="st-key-klick_"] .liste-zeile { grid-template-columns: 1fr auto 3.2rem .7rem; padding: .3rem .45rem .4rem; }
+[class*="st-key-klick_"] .liste-zeile::after { content: "›"; grid-column: 4; grid-row: 1; color: #98a2b3; font-size: 1.05rem; line-height: 1; }
+[class*="st-key-klick_"]:hover { background: #f5f6f8; }
+[class*="st-key-klick_"]:hover .liste-zeile::after { color: #111827; }
+[class*="st-key-klick_"]:has(button:focus-visible) { outline: 2px solid #257de0; outline-offset: 1px; }
+[class*="st-key-klick_"] > [data-testid="stElementContainer"]:has(button) { position: absolute; inset: 0; width: 100% !important; height: 100%; z-index: 2; }
+[class*="st-key-klick_"] .stButton, [class*="st-key-klick_"] .stButton > div, [class*="st-key-klick_"] .stButton button {
+  width: 100%; height: 100%; min-height: 0; }
+[class*="st-key-klick_"] .stButton button { opacity: 0; cursor: pointer; padding: 0; overflow: hidden; }
+[class*="st-key-liste_"] { gap: .1rem; margin: 0 -.45rem; width: calc(100% + .9rem); max-width: none; }
+[class*="st-key-liste_"] [class*="st-key-alle_"] { padding: .5rem .45rem 0; }
+[class*="st-key-klick_"] [data-testid="stMarkdownContainer"] { margin-bottom: 0; }
+/* Pfad oben im Explorer */
+.st-key-pfad { gap: .35rem; }
+.st-key-pfad button { min-height: 0; padding: .1rem .2rem; color: #1d5fae; }
+.pfad-trenner { color: #98a2b3; } .pfad-hier { font-weight: 600; color: #111827; }
+/* Tabellen und Texte aus den Erläuterungen der Stadt */
+.erl p { font-size: .92rem; line-height: 1.55; color: #1f2937; margin: 0 0 .7rem; max-width: 78ch; }
+.erl p.fuss { font-size: .8rem; color: #5f6b7a; margin-bottom: .35rem; }
+.erl-rahmen { overflow: auto; border: 1px solid #e6e8eb; border-radius: 10px; margin: .2rem 0 1.1rem; }
+.erl-rahmen.lang { max-height: 620px; }
+.erl table { border-collapse: separate; border-spacing: 0; width: 100%; margin: 0; font-size: .86rem; color: #1f2937; }
+.erl th, .erl td { border: 0; border-bottom: 1px solid #eef0f2; padding: .45rem .8rem; text-align: left; vertical-align: top; line-height: 1.35; }
+.erl th { position: sticky; top: 0; background: #f8f9fb; color: #344054; font-weight: 600; font-size: .8rem; vertical-align: bottom; }
+.erl th small { display: block; font-weight: 400; color: #5f6b7a; }
+.erl td:first-child { min-width: 13rem; }
+.erl .zahl { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.erl td.zahl small { display: block; white-space: normal; min-width: 8rem; color: #5f6b7a; font-size: .74rem; }
+.erl .null { color: #98a2b3; }
+.erl .jahr { background: #eef4fc; } .erl th.jahr { background: #dfeafa; color: #111827; }
+.erl tr.summe td { font-weight: 700; color: #111827; border-top: 1px solid #98a2b3; }
+.erl tr.gruppe td { font-weight: 600; background: #fafbfc; }
+.erl tr:last-child td { border-bottom: 0; }
+.erl .tabellentitel { font-weight: 650; color: #111827; margin: .6rem 0 .35rem; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -113,6 +153,13 @@ def mio(wert: float, nachkomma: int = 1) -> str:
     return f"{text} Mio. €"
 
 
+def betrag_kurz(wert: float) -> str:
+    """Mio. €, kleine Beträge in Tsd. € statt "0,0 Mio. €"."""
+    if abs(wert) >= 1e5:
+        return mio(wert)
+    return f"{wert / 1e3:.{0 if abs(wert) >= 1e3 else 1}f}".replace(".", ",") + " Tsd. €"
+
+
 def zahl(wert: float) -> str:
     if abs(wert - round(wert)) < 1e-9:
         return f"{wert:,.0f}".replace(",", ".")
@@ -131,6 +178,7 @@ ueberblick = lade("ueberblick")
 ergebnisplan = lade("ergebnisplan")
 beste = beste_fassung(ueberblick)
 jahre = beste["jahr"].tolist()
+VORGABEJAHR = 2026 if 2026 in jahre else jahre[-1]
 # Namen aus der neuesten Fassung, in der eine Nummer vorkommt
 TP_NAME = ergebnisplan.sort_values("stand").drop_duplicates("teilplan_nr", keep="last").set_index("teilplan_nr")["teilplan"]
 PB_NAME = ergebnisplan.sort_values("stand").drop_duplicates("produktbereich_nr", keep="last").set_index(
@@ -201,27 +249,49 @@ def veraenderung(jetzt: float, vorher: float | None, mehr_ist_gut: bool = True) 
 
 
 def anteile(df: pd.DataFrame, name: str, wert: str, farbe: str | None = None, farbspalte: str | None = None,
-            unter: str | None = None, n: int | None = None, gesamt: float | None = None) -> None:
-    """Liste mit Anteilsbalken (Name, Betrag, Anteil), wie in Analytics-Dashboards."""
+            unter: str | None = None, n: int | None = None, gesamt: float | None = None,
+            ziel: Callable[[pd.Series], dict[str, str]] | None = None, key: str = "") -> None:
+    """Liste mit Anteilsbalken (Name, Betrag, Anteil). Mit `ziel` öffnet ein Klick auf die Zeile den Explorer dort."""
     df = df[df[wert] > 0].sort_values(wert, ascending=False)
     if df.empty:
         st.caption("Keine Beträge.")
         return
     summe = gesamt or df[wert].sum()
-    if n and len(df) > n:
+    if n and len(df) <= n + 3:
+        n = None  # für wenige weitere Zeilen lohnt keine Sammelzeile
+    alle = bool(n) and ziel is not None and st.session_state.get(f"alle_{key}", False)
+    rest = None
+    if n and len(df) > n and not alle:
         rest = df.iloc[n:]
-        df = pd.concat([df.iloc[:n], pd.DataFrame([{name: f"Weitere ({len(rest)})", wert: rest[wert].sum()}])])
-    hoechst = df[wert].max()
+        df = df.iloc[:n]
+    hoechst = max(df[wert].max(), rest[wert].sum() if rest is not None else 0)
+
+    def zeile(titel: str, betrag: float, f: str, sub: str = "") -> str:
+        sub = f"<small>{html.escape(sub)}</small>" if sub else ""
+        return (
+            f'<div class="liste-zeile"><div class="liste-name">{html.escape(titel)}{sub}</div>'
+            f'<div class="liste-wert">{betrag_kurz(betrag)}</div><div class="liste-anteil">{prozent(betrag / summe)}</div>'
+            f'<div class="liste-bar"><div style="width:{max(betrag / hoechst * 100, 0.8):.1f}%;background:{f}"></div></div></div>'
+        )
+
     zeilen = []
     for _, r in df.iterrows():
         f = r[farbspalte] if farbspalte and isinstance(r.get(farbspalte), str) else (farbe or ERTRAG)
-        sub = f"<small>{html.escape(str(r[unter]))}</small>" if unter and isinstance(r.get(unter), str) and r[unter] else ""
-        zeilen.append(
-            f'<div class="liste-zeile"><div class="liste-name">{html.escape(str(r[name]))}{sub}</div>'
-            f'<div class="liste-wert">{mio(r[wert])}</div><div class="liste-anteil">{prozent(r[wert] / summe)}</div>'
-            f'<div class="liste-bar"><div style="width:{max(r[wert] / hoechst * 100, 0.8):.1f}%;background:{f}"></div></div></div>'
-        )
-    st.markdown('<div class="liste">' + "".join(zeilen) + "</div>", unsafe_allow_html=True)
+        sub = str(r[unter]) if unter and isinstance(r.get(unter), str) else ""
+        zeilen.append((str(r[name]), zeile(str(r[name]), r[wert], f, sub), ziel(r) if ziel else None))
+    weitere = zeile(f"Weitere ({len(rest)})", rest[wert].sum(), "#8b95a1") if rest is not None else ""
+    if ziel is None:
+        st.markdown('<div class="liste">' + "".join(z for _, z, _ in zeilen) + weitere + "</div>", unsafe_allow_html=True)
+        return
+    with st.container(key=f"liste_{key}"):
+        for i, (titel, inhalt, wohin) in enumerate(zeilen):
+            with st.container(key=f"klick_{key}_{i}"):
+                st.markdown(inhalt, unsafe_allow_html=True)
+                if st.button(f"{titel} öffnen", key=f"btn_{key}_{i}"):
+                    oeffne(wohin)
+        if rest is not None or alle:
+            st.toggle("Alle anzeigen" if alle else f"Alle anzeigen ({len(rest)} weitere, zusammen {betrag_kurz(rest[wert].sum())})",
+                      key=f"alle_{key}")
 
 
 def stapel(df: pd.DataFrame, wert: str, farbspalte: str, name: str) -> None:
@@ -241,7 +311,7 @@ def zeige(chart, hoehe: int = 280) -> None:
         .configure_view(stroke=None)
         .configure_axis(gridColor="#eef0f2", domainColor="#d0d5dd", labelColor=TEXT2, titleColor=TEXT2,
                         labelFontSize=11, titleFontSize=11, titleFontWeight="normal", tickColor="#d0d5dd")
-        .configure_legend(labelColor="#344054", titleColor=TEXT2, orient="top", labelFontSize=11, titleFontSize=11)
+        .configure_legend(labelColor="#344054", titleColor=TEXT2, orient="top", symbolStrokeWidth=0, labelFontSize=11, titleFontSize=11)
     )
     st.altair_chart(chart, width="stretch")
 
@@ -256,36 +326,118 @@ def feld(label: str, text) -> None:
                     unsafe_allow_html=True)
 
 
-def erlaeuterung_md(text: str) -> str:
-    """Erläuterungstext der Stadt als Markdown: Zeilen mit ' | ' werden zu Tabellen, Absätze werden zusammengeführt."""
-    bloecke: list[tuple[str, list[str]]] = []
+BETRAG = re.compile(r"^(-?\s?\d{1,3}(?:\.\d{3})*(?:,\d+)?|-?\d+(?:[.,]\d+)?)(\s*[€%])?(\*+)?\s*(\(.+\))?$")
+KOPFZELLE = re.compile(r"\b20\d\d\b|^(Vorl\.?\s*)?(Ergebnis|Plan|Planwert|Ansatz|Ist)\b", re.IGNORECASE)
+SUMMENZEILE = re.compile(r"^((zwischen|gesamt)?summe|insgesamt|gesamt)\b|\bsumme\b", re.IGNORECASE)
+
+
+def absaetze(zeilen: list[str]) -> list[str]:
+    """Fügt die Druckzeilen eines Textes zu Absätzen zusammen und löst Silbentrennung am Zeilenende auf."""
+    fertig: list[str] = []
+    text = ""
+    for z in (z.strip() for z in zeilen):
+        if text and z.startswith("*"):  # Fußnote
+            fertig.append(text)
+            text = ""
+        if re.search(r"[a-zäöüß]-$", text) and re.match(r"(?!(und|oder|bzw|sowie)\b)[a-zäöüß]", z):
+            text = text[:-1] + z
+        elif re.search(r"\w[-/]$", text) and re.match(r"[A-ZÄÖÜ]", z):
+            text += z
+        else:
+            text = f"{text} {z}".strip()
+        # Ein Absatz endet mit einem Satzende in einer nicht voll geschriebenen Druckzeile
+        if z.endswith(":") or (
+                z.endswith(".") and (len(z) < 70 or len(z) < 95 and not z.endswith(("u.", "a.", "bzw.", "z.B.", "ca.", "rd.")))):
+            fertig.append(text)
+            text = ""
+    return fertig + ([text] if text else [])
+
+
+def ist_kopfzeile(zeile: list[str]) -> bool:
+    rechts = [z for z in zeile[1:] if z]
+    return bool(rechts) and any(KOPFZELLE.search(z) for z in rechts) and not any(
+        BETRAG.match(z) and not re.fullmatch(r"20\d\d", z) for z in rechts)
+
+
+def tabelle_html(zeilen: list[list[str]], jahr_: int) -> str:
+    """Eine Tabelle der Stadt: Zahlen rechtsbündig, Summen hervorgehoben, Spalte des gewählten Jahres markiert."""
+    breite = max(len(z) for z in zeilen)
+    # Zeilen mit weniger Zellen: Bezeichnung links lassen, Werte an den rechten Rand
+    zeilen = [z if len(z) == breite else [z[0]] + [""] * (breite - len(z)) + z[1:] for z in zeilen]
+    kopf_ = zeilen[0] if ist_kopfzeile(zeilen[0]) or not any(BETRAG.match(c) for c in zeilen[0][1:]) else None
+    daten = zeilen[1:] if kopf_ else zeilen
+    spalten = [i for i in range(breite) if i == 0 or any(z[i] for z in daten)]
+    zahl_ = {i for i in spalten[1:] if (w := [z[i] for z in daten if z[i]]) and sum(bool(BETRAG.match(c)) for c in w) >= len(w) / 2}
+    jahrspalten = {i for i in spalten if kopf_ and re.findall(r"20\d\d", kopf_[i]) == [str(jahr_)]}
+
+    def klasse(i: int) -> str:
+        k = " ".join(n for n, ja in (("zahl", i in zahl_), ("jahr", i in jahrspalten)) if ja)
+        return f' class="{k}"' if k else ""
+
+    def zelle(i: int, text: str) -> str:
+        m = BETRAG.match(text) if i in zahl_ else None
+        if not m:
+            return f"<td{klasse(i)}>{html.escape(text)}</td>"
+        wert = html.escape(m.group(1) + (m.group(2) or "") + (m.group(3) or ""))
+        if m.group(1) == "0":
+            wert = f'<span class="null">{wert}</span>'
+        return f"<td{klasse(i)}>{wert}" + (f"<small>{html.escape(m.group(4)[1:-1])}</small>" if m.group(4) else "") + "</td>"
+
+    teile = []
+    if kopf_:
+        zellen = []
+        for i in spalten:
+            m = re.fullmatch(r"(\D+?)\s*(20\d\d)", kopf_[i])
+            inhalt = f"<small>{html.escape(m.group(1))}</small>{m.group(2)}" if m else html.escape(kopf_[i])
+            zellen.append(f'<th scope="col"{klasse(i)}>{inhalt}</th>')
+        teile.append("<thead><tr>" + "".join(zellen) + "</tr></thead>")
+    teile.append("<tbody>")
+    for z in daten:
+        if not any(z[1:]):
+            teile.append(f'<tr class="gruppe"><td colspan="{len(spalten)}">{html.escape(z[0])}</td></tr>')
+        else:
+            art = ' class="summe"' if SUMMENZEILE.search(z[0]) else ""
+            teile.append(f"<tr{art}>" + "".join(zelle(i, z[i]) for i in spalten) + "</tr>")
+    lang = " lang" if len(daten) > 20 else ""
+    return f'<div class="erl-rahmen{lang}"><table>' + "".join(teile) + "</tbody></table></div>"
+
+
+def erlaeuterung_html(text: str, jahr_: int) -> str:
+    """Erläuterungstext der Stadt als HTML; Zeilen mit ' | ' sind Tabellenzeilen (siehe koeln_haushalt.tabellen)."""
+    bloecke: list[tuple[str, list]] = []
     for zeile in text.splitlines():
-        art = "tabelle" if " | " in zeile else "text"
-        if bloecke and bloecke[-1][0] == art:
+        if " | " in zeile:
+            zellen = [c.strip() for c in zeile.split(" | ")]
+            vor = bloecke[-1] if bloecke else None
+            if vor and vor[0] == "tabelle":
+                if not ist_kopfzeile(zellen):
+                    vor[1].append(zellen)
+                    continue
+                if zellen == vor[1][0]:  # nach einem Seitenumbruch wiederholter Kopf
+                    continue
+            bloecke.append(("tabelle", [zellen]))
+        elif bloecke and bloecke[-1][0] == "text":
             bloecke[-1][1].append(zeile)
         else:
-            bloecke.append((art, [zeile]))
+            bloecke.append(("text", [zeile]))
     teile = []
-    for art, zeilen in bloecke:
-        if art == "text":
-            absatz, absaetze = [], []
-            for z in zeilen:
-                absatz.append(z)
-                if z.rstrip().endswith((".", ":")):
-                    absaetze.append(" ".join(absatz))
-                    absatz = []
-            if absatz:
-                absaetze.append(" ".join(absatz))
-            teile.append("\n\n".join(a.replace("*", "\\*").replace("$", "\\$") for a in absaetze))
-        else:
-            zellen = [[c.replace("|", "/").replace("$", "\\$") for c in z.split(" | ")] for z in zeilen]
-            breite = max(len(z) for z in zellen)
-            # Kopfzeilen haben links keine Bezeichnung: rechtsbündig auffüllen, Datenzeilen links
-            zellen = [([""] * (breite - len(z)) + z) if i == 0 else (z + [""] * (breite - len(z))) for i, z in enumerate(zellen)]
-            md = ["| " + " | ".join(zellen[0]) + " |", "|" + "---|" * breite]
-            md += ["| " + " | ".join(z) + " |" for z in zellen[1:]]
-            teile.append("\n".join(md))
-    return "\n\n".join(teile)
+    for i, (art, inhalt) in enumerate(bloecke):
+        if art == "tabelle":
+            teile.append(tabelle_html(inhalt, jahr_))
+            continue
+        titel = None
+        if i + 1 < len(bloecke) and len(inhalt[-1]) < 80 and not inhalt[-1].rstrip().endswith((".", ":", ")", ",")):
+            titel = inhalt[-1] if len(inhalt) == 1 or inhalt[-2].rstrip().endswith((".", ":")) else None
+        for a in absaetze(inhalt[:-1] if titel else inhalt):
+            teile.append(f'<p{" class=fuss" if a.startswith("*") else ""}>{html.escape(a)}</p>')
+        if titel:
+            teile.append(f'<div class="tabellentitel">{html.escape(titel)}</div>')
+    # $ und Markdown-Zeichen würden sonst als Formel bzw. Formatierung gelesen
+    return '<div class="erl">' + "".join(teile).replace("$", "&#36;").replace("*", "&#42;").replace("_", "&#95;") + "</div>"
+
+
+def zeige_erlaeuterung(text: str) -> None:
+    st.html(erlaeuterung_html(text, jahr))
 
 
 # ---------------------------------------------------------------------------- Herkunft der Erträge
@@ -373,7 +525,13 @@ def herkunft(jahr: int, stand: str, typ: str) -> tuple[pd.DataFrame, str | None]
 with st.sidebar:
     st.markdown("### Haushalt Köln")
     st.caption("Offene Daten aus allen Haushaltsplänen 2016/2017 bis 2027/2028")
-    jahr = st.selectbox("Jahr", jahre, index=jahre.index(2026) if 2026 in jahre else len(jahre) - 1, key="jahr")
+    # Das Jahr steht auf jeder Seite als ?jahr=… in der URL, auch das Vorgabejahr. Streamlit lässt Vorgabewerte weg;
+    # deshalb hat die Auswahl keine Vorgabe (index=None), sondern bekommt das Jahr beim ersten Aufruf gesetzt. Danach
+    # gehört der Parameter der Auswahl und darf nicht mehr direkt geändert werden.
+    if "jahr" not in st.session_state and st.query_params.get("jahr") not in map(str, jahre):
+        st.session_state["jahr"] = VORGABEJAHR
+        st.query_params["jahr"] = str(VORGABEJAHR)
+    jahr = st.selectbox("Jahr", jahre, index=None, key="jahr", bind="query-params", required=True) or VORGABEJAHR
     auswahl = beste[beste["jahr"] == jahr].iloc[0]
     stand, typ = auswahl["stand"], auswahl["typ"]
     st.markdown(pill(typ, stand), unsafe_allow_html=True)
@@ -393,13 +551,303 @@ def vorjahr(spalte: str) -> float | None:
 
 
 def fassung_fuer(df: pd.DataFrame) -> str | None:
-    """Die ausgewählte Fassung, wenn die Tabelle sie enthält, sonst die neueste."""
+    """Die ausgewählte Fassung, wenn die Tabelle sie enthält, sonst die nächste danach, sonst die neueste."""
     if df.empty:
         return None
-    return stand if stand in set(df["stand"]) else df["stand"].max()
+    vorhanden = sorted(set(df["stand"]))
+    if stand in vorhanden:
+        return stand
+    return next((s for s in vorhanden if s > stand), vorhanden[-1])
 
 
 # ---------------------------------------------------------------------------- Seiten
+
+
+def oeffne(ziel: dict[str, str]) -> None:
+    """Springt in den Explorer; `ziel` sind dessen Parameter in der URL."""
+    if st.session_state.get("testseite"):  # AppTest kann keine Funktionsseiten wechseln
+        st.session_state["testseite"] = "erkunden"
+        st.query_params.from_dict(ziel)
+        st.rerun()
+    st.switch_page(SEITE_ERKUNDEN, query_params=ziel)
+
+
+ZEILE_KURZ = {  # Zeilennummer -> (Name, Erklärung) in Alltagssprache
+    1: ("Steuern", "Gewerbe-, Grund-, Einkommen- und Umsatzsteuer u. a."),
+    2: ("Zuwendungen und Umlagen", "Geld von Land, Bund, EU und Dritten"),
+    3: ("Sonstige Transfererträge", "zurückgezahlte oder ersetzte Sozialleistungen"),
+    4: ("Öffentliche Gebühren und Beiträge", "Verwaltungs- und Benutzungsgebühren, Elternbeiträge"),
+    5: ("Privatrechtliche Entgelte", "Mieten, Pachten, Eintritte, Verkäufe"),
+    6: ("Kostenerstattungen", "Erstattungen anderer öffentlicher Stellen und Dritter"),
+    7: ("Sonstige ordentliche Erträge", "Bußgelder, Konzessionsabgaben, Auflösung von Rückstellungen u. a."),
+    8: ("Aktivierte Eigenleistungen", "eigene Arbeit an städtischen Bauten und Anlagen"),
+    9: ("Bestandsveränderungen", ""),
+    19: ("Finanzerträge", "Zinsen, Gewinnausschüttungen städtischer Beteiligungen"),
+    11: ("Personal", "Gehälter und Sozialabgaben der städtischen Beschäftigten"),
+    12: ("Versorgung", "Pensionen und Beihilfen"),
+    13: ("Sach- und Dienstleistungen", "Unterhaltung, Bewirtschaftung, Dienstleistungen Dritter"),
+    14: ("Abschreibungen", "Wertverlust von Gebäuden, Straßen und Ausstattung"),
+    15: ("Transfers", "Sozialleistungen, Zuschüsse an Träger und Vereine, Umlagen"),
+    16: ("Sonstige Aufwendungen", "u. a. Mieten an die Gebäudewirtschaft, Erstattungen, Geschäftsaufwand"),
+    23: ("Außerordentliche Erträge", ""),
+    24: ("Außerordentliche Aufwendungen", ""),
+    20: ("Zinsen und Finanzaufwendungen", "Zinsen für Kredite"),
+}
+ERTRAGSNAME, AUFWANDSNAME = "Einnahmen", "Ausgaben"
+
+
+def zeilenname(nr: int) -> str:
+    if nr in ZEILE_KURZ:
+        return ZEILE_KURZ[nr][0]
+    return str(ergebnisplan.loc[ergebnisplan["zeile_nr"] == nr, "zeile"].iloc[0])
+
+
+def nach_zeile(d: pd.DataFrame) -> pd.DataFrame:
+    g = d.groupby("zeile_nr", as_index=False)["betrag_eur"].sum()
+    g["name"] = g["zeile_nr"].map(zeilenname)
+    g["unter"] = g["zeile_nr"].map(lambda nr: ZEILE_KURZ.get(nr, ("", ""))[1])
+    return g
+
+
+def nach_bereich(d: pd.DataFrame) -> pd.DataFrame:
+    g = d.groupby(["produktbereich_nr", "produktbereich"], as_index=False)["betrag_eur"].sum()
+    return g.assign(nr=g["produktbereich_nr"], name=g["produktbereich_nr"] + " " + g["produktbereich"])
+
+
+def nach_gruppe(d: pd.DataFrame) -> pd.DataFrame:
+    g = d.groupby(["teilplan_nr", "teilplan"], as_index=False)["betrag_eur"].sum()
+    return g.assign(nr=g["teilplan_nr"], name=g["teilplan_nr"] + " " + g["teilplan"])
+
+
+def lies_pfad() -> dict[str, str]:
+    """Wo man im Explorer steht, steht vollständig in der URL: Links lassen sich teilen, "Zurück" im Browser geht."""
+    q = st.query_params
+    pfad = {"art": "Ertrag" if q.get("art") == "Ertrag" else "Aufwand", "nach": "art" if q.get("nach") == "art" else "bereich"}
+    nummern = {"pb": set(ergebnisplan["produktbereich_nr"]), "pg": set(ergebnisplan["teilplan_nr"])}
+    for k, erlaubt in nummern.items():
+        if q.get(k) in erlaubt:
+            pfad[k] = q[k]
+    if "pg" in pfad:
+        pfad["pb"] = pfad["pg"][:2]
+    arten = set(ergebnisplan.loc[ergebnisplan["art"] == pfad["art"], "zeile_nr"].astype(str))
+    if zeilen := [z for z in q.get("zeile", "").split(",") if z in arten]:
+        pfad["zeile"] = ",".join(zeilen)
+    return pfad
+
+
+def gehe(pfad: dict[str, str]) -> None:
+    st.query_params.from_dict(pfad)
+
+
+def filtere(df: pd.DataFrame, pfad: dict[str, str], art: str | None = None) -> pd.DataFrame:
+    if "pb" in pfad:
+        df = df[df["produktbereich_nr"] == pfad["pb"]]
+    if "pg" in pfad:
+        df = df[df["teilplan_nr"] == pfad["pg"]]
+    if art:
+        df = df[df["art"] == art]
+        if "zeile" in pfad and art == pfad["art"]:
+            df = df[df["zeile_nr"].isin([int(z) for z in pfad["zeile"].split(",")])]
+    return df
+
+
+def pfad_leiste(pfad: dict[str, str]) -> str:
+    """Anklickbarer Pfad "Ausgaben › 06 Kinder … › 0603 Kita › Transfers"; gibt den Namen der letzten Stufe zurück."""
+    basis = {"art": pfad["art"], "nach": pfad["nach"]}
+    stufen = {
+        "pb": lambda: f"{pfad['pb']} {PB_NAME[pfad['pb']]}",
+        "pg": lambda: f"{pfad['pg']} {TP_NAME[pfad['pg']]}",
+        "zeile": lambda: " + ".join(zeilenname(int(z)) for z in pfad["zeile"].split(",")),
+    }
+    reihenfolge = ["zeile", "pb", "pg"] if pfad["nach"] == "art" else ["pb", "pg", "zeile"]
+    schritte = [("Alle " + (ERTRAGSNAME if pfad["art"] == "Ertrag" else AUFWANDSNAME), dict(basis))]
+    for k in reihenfolge:
+        if k in pfad:
+            schritte.append((stufen[k](), schritte[-1][1] | {k: pfad[k]}))
+    with st.container(horizontal=True, vertical_alignment="center", key="pfad"):
+        for i, (name, ziel) in enumerate(schritte[:-1]):
+            st.button(name.replace("*", "\\*"), key=f"pfad_{i}", type="tertiary", on_click=gehe, args=(ziel,))
+            st.markdown('<span class="pfad-trenner">›</span>', unsafe_allow_html=True, width="content")
+        st.markdown(f'<span class="pfad-hier">{html.escape(schritte[-1][0])}</span>', unsafe_allow_html=True, width="content")
+    return schritte[-1][0]
+
+
+def seite_erkunden() -> None:
+    pfad = lies_pfad()
+    kopf("Einnahmen und Ausgaben erkunden",
+         f"Klick für Klick vom ganzen Haushalt bis zum einzelnen Zuschuss {pill(typ, stand)}")
+
+    # Die Bedienelemente folgen der URL, nicht umgekehrt
+    st.session_state["erk_art"] = ERTRAGSNAME if pfad["art"] == "Ertrag" else AUFWANDSNAME
+    st.session_state["erk_nach"] = "nach Art" if pfad["nach"] == "art" else "nach Bereich"
+    st.session_state["erk_suche"] = None
+
+    def seite_wechseln() -> None:  # Bereich bleibt, die Art gibt es auf der anderen Seite nicht
+        art = "Ertrag" if st.session_state["erk_art"] == ERTRAGSNAME else "Aufwand"
+        gehe({k: v for k, v in pfad.items() if k != "zeile"} | {"art": art})
+
+    def gliederung_wechseln() -> None:
+        gehe({"art": pfad["art"], "nach": "art" if st.session_state["erk_nach"] == "nach Art" else "bereich"})
+
+    def springen() -> None:
+        if st.session_state["erk_suche"]:
+            gehe({"art": pfad["art"], "nach": "bereich", "pg": st.session_state["erk_suche"].split(" ", 1)[0]})
+
+    d = jahr_daten(ergebnisplan)
+    with st.container(horizontal=True, vertical_alignment="top", gap="medium"):
+        st.segmented_control("Richtung", [ERTRAGSNAME, AUFWANDSNAME], key="erk_art", required=True, on_change=seite_wechseln)
+        st.segmented_control("Aufteilen", ["nach Bereich", "nach Art"], key="erk_nach", required=True,
+                             on_change=gliederung_wechseln)
+        alle = d.drop_duplicates("teilplan_nr").sort_values("teilplan_nr")
+        st.selectbox("Direkt zu einer Produktgruppe", (alle["teilplan_nr"] + " " + alle["teilplan"]).tolist(), index=None,
+                     key="erk_suche", placeholder="z. B. Kindertagesbetreuung", on_change=springen, width=360)
+    hier = pfad_leiste(pfad)
+
+    ertrag_seite = pfad["art"] == "Ertrag"
+    farbe, gegen_art = (ERTRAG, "Aufwand") if ertrag_seite else (AUFWAND, "Ertrag")
+    auswahl_d = filtere(d, pfad, pfad["art"])
+    betrag = float(auswahl_d["betrag_eur"].sum())
+    stadt = float(d.loc[d["art"] == pfad["art"], "betrag_eur"].sum())
+    v = beste[beste["jahr"] == jahr - 1]
+    vorher = None
+    if len(v):
+        r = v.iloc[0]
+        alt_d = ergebnisplan[(ergebnisplan["stand"] == r["stand"]) & (ergebnisplan["jahr"] == jahr - 1) & (ergebnisplan["typ"] == r["typ"])]
+        vorher = float(filtere(alt_d, pfad, pfad["art"])["betrag_eur"].sum())
+    wort = ERTRAGSNAME if ertrag_seite else AUFWANDSNAME
+    kacheln = [(f"{wort} {jahr}", mio(betrag), *(veraenderung(betrag, vorher, mehr_ist_gut=ertrag_seite) if vorher and vorher > 0 else ("", "")))]
+    if len(pfad) > 2:
+        kacheln.append((f"Anteil an allen {wort}", prozent(betrag / stadt), f"von {mio(stadt, 0)}", ""))
+    if "zeile" not in pfad:
+        n = netto(filtere(d, pfad), ["jahr"])
+        gegen, zuschuss = (float(n[c].sum()) for c in ("aufwand" if ertrag_seite else "ertrag", "zuschuss"))
+        aufwand = betrag if not ertrag_seite else gegen
+        ertrag = gegen if not ertrag_seite else betrag
+        kacheln.append((f"{AUFWANDSNAME if ertrag_seite else ERTRAGSNAME} {jahr}", mio(gegen),
+                        f"{prozent(ertrag / aufwand)} der Ausgaben gedeckt" if aufwand > 0 else "", ""))
+        if "pb" in pfad:
+            kacheln.append(("Zuschussbedarf" if zuschuss > 0 else "Überschuss", mio(abs(zuschuss)),
+                            "inkl. interner Leistungen", "schlecht" if zuschuss > 0 else "gut"))
+        else:
+            kacheln.append(("Jahresergebnis", mio(ertrag - aufwand), "Überschuss" if ertrag >= aufwand else "Defizit",
+                            "gut" if ertrag >= aufwand else "schlecht"))
+    kpis(kacheln)
+
+    # Nächste Stufe: was noch nicht festgelegt ist, in der gewählten Reihenfolge
+    blatt = "pg" in pfad and "zeile" in pfad and "," not in pfad["zeile"]
+    if pfad["nach"] == "art" and ("zeile" not in pfad or "," in pfad["zeile"]):
+        stufe = "zeile"
+    else:
+        stufe = next((k for k in ("pb", "pg") if k not in pfad), "zeile")
+    links, rechts = st.columns([6, 5], gap="medium")
+    with links:
+        if blatt:
+            posten_karte(pfad, betrag, farbe)
+        else:
+            titel = {"pb": "nach Produktbereich", "pg": "nach Produktgruppe", "zeile": "nach Art"}[stufe]
+            with karte(f"{wort} {titel} · {jahr}", "Zeile anklicken, um tiefer zu gehen"):
+                g = {"pb": nach_bereich, "pg": nach_gruppe, "zeile": nach_zeile}[stufe](auswahl_d)
+                spalte = "zeile_nr" if stufe == "zeile" else "nr"
+                anteile(g, "name", "betrag_eur", farbe=farbe, unter="unter" if stufe == "zeile" else None, n=15, key="stufe",
+                        gesamt=betrag if betrag > 0 else None, ziel=lambda r: pfad | {stufe: str(r[spalte])})
+                if (minus := g.loc[g["betrag_eur"] < 0, "betrag_eur"].sum()) < 0:
+                    hinweis(f"Nicht gezeigt: negative Beträge von zusammen {mio(minus)}, zum Beispiel pauschale Kürzungen.")
+    with rechts:
+        with karte("Entwicklung", f"{html.escape(hier)} · je Jahr das Ist, sonst der Plan (blass)"):
+            verlauf_chart(pfad)
+        if "zeile" not in pfad:
+            gegen_karte(pfad, d, gegen_art)
+        if "pg" in pfad:
+            with karte("Mehr zu dieser Produktgruppe"):
+                gruppe_d = d[d["teilplan_nr"] == pfad["pg"]]
+                if blatt:
+                    andere = nach_zeile(gruppe_d[(gruppe_d["art"] == pfad["art"]) & (gruppe_d["zeile_nr"] != int(pfad["zeile"]))])
+                    if (andere["betrag_eur"] > 0).any():
+                        st.markdown(f'<div class="feld-label">Weitere {wort}</div>', unsafe_allow_html=True)
+                        anteile(andere, "name", "betrag_eur", farbe=farbe, key="andere", ziel=lambda r: pfad | {"zeile": str(r["zeile_nr"])})
+                    st.button(f"Zu den {AUFWANDSNAME if ertrag_seite else ERTRAGSNAME} dieser Produktgruppe", icon=":material/swap_horiz:",
+                              on_click=gehe, args=({"art": gegen_art, "nach": "bereich", "pg": pfad["pg"]},))
+                if len(gruppe_d) and st.button("Steckbrief: Aufgaben, Produkte, Kennzahlen", icon=":material/account_tree:"):
+                    st.session_state["pg"] = f"{pfad['pg']} {gruppe_d['teilplan'].iloc[0]}"
+                    if not st.session_state.get("testseite"):
+                        st.switch_page(SEITE_PG)
+    if blatt:
+        text_karte(pfad)
+
+
+def posten_karte(pfad: dict[str, str], betrag: float, farbe: str) -> None:
+    """Letzte Stufe: die Einzelposten einer Zeile, z. B. einzelne Zuschüsse."""
+    with karte(f"Einzelposten · {jahr}", "Aus den Tabellen in den Erläuterungen der Stadt"):
+        z, quelle = posten_fuer(pfad["pg"], int(pfad["zeile"]), jahr, stand)
+        if z.empty:
+            st.caption("Die Stadt schlüsselt diesen Betrag für dieses Jahr nicht weiter auf.")
+            return
+        z = z.groupby("posten", as_index=False)["betrag_eur"].sum()
+        anteile(z, "posten", "betrag_eur", farbe=farbe, n=20, gesamt=betrag if betrag > 0 else None)
+        hinweis(f"Anteil an {mio(betrag)}. Stand: Haushalt {kurz(quelle)}. Die Stadt nennt oft nur die größeren Posten; "
+                "manche Tabellen enthalten Posten und deren Teile.")
+
+
+def text_karte(pfad: dict[str, str]) -> None:
+    erl = lade("erlaeuterungen")
+    e = erl[(erl["teilplan_nr"] == pfad["pg"]) & (erl["zeile_nr"] == int(pfad["zeile"])) & (erl["plan"] == "Teilergebnisplan")]
+    e_stand = fassung_fuer(e)
+    with karte("Was die Stadt dazu schreibt", f"Erläuterung aus dem Haushalt {kurz(e_stand)}" if e_stand else ""):
+        if e_stand is None:
+            st.caption("Zu dieser Zeile gibt es in den Haushaltsplänen keine Erläuterung.")
+            return
+        for t in e.loc[e["stand"] == e_stand, "text"]:
+            zeige_erlaeuterung(t)
+
+
+def gegen_karte(pfad: dict[str, str], d: pd.DataFrame, gegen_art: str) -> None:
+    """Die andere Seite derselben Stelle: womit Ausgaben gedeckt werden bzw. wofür Einnahmen gebraucht werden."""
+    g = nach_zeile(filtere(d, pfad, gegen_art))
+    ausgaben = gegen_art == "Aufwand"
+    with karte(f"Gegenüber: {AUFWANDSNAME if ausgaben else ERTRAGSNAME}",
+               "Wofür hier Geld ausgegeben wird" if ausgaben else "Welche Einnahmen dagegenstehen"):
+        ziel = {k: v for k, v in pfad.items() if k in ("pb", "pg")} | {"art": gegen_art, "nach": "bereich" if "pb" in pfad else "art"}
+        anteile(g, "name", "betrag_eur", farbe=AUFWAND if ausgaben else ERTRAG, n=6, key="gegen",
+                ziel=lambda r: ziel | {"zeile": str(r["zeile_nr"])})
+
+
+def verlauf_chart(pfad: dict[str, str]) -> None:
+    """Zeitreihe der aktuellen Stelle; ohne festgelegte Art Einnahmen und Ausgaben nebeneinander."""
+    bz = beste_zeilen("ergebnisplan")
+    arten = [pfad["art"]] if "zeile" in pfad else ["Ertrag", "Aufwand"]
+    v = pd.concat([filtere(bz, pfad, a) for a in arten]).groupby(["jahr", "typ", "art"], as_index=False)["betrag_eur"].sum()
+    v["art"] = v["art"].map({"Ertrag": ERTRAGSNAME, "Aufwand": AUFWANDSNAME})
+    v["text"] = v["betrag_eur"].map(mio)
+    namen = [ERTRAGSNAME, AUFWANDSNAME]
+    c = alt.Chart(v).mark_bar(cornerRadiusEnd=2).encode(
+        x=JAHR_ACHSE, y=alt.Y("betrag_eur:Q", title="Mio. €", axis=MIO_ACHSE),
+        color=alt.Color("art:N", title=None, sort=namen, scale=alt.Scale(domain=namen, range=[ERTRAG, AUFWAND]),
+                        legend=alt.Legend() if len(arten) > 1 else None),
+        opacity=TYP_DECKKRAFT,
+        tooltip=["jahr:O", "art:N", "typ:N", alt.Tooltip("text:N", title="Betrag")])
+    if len(arten) > 1:
+        c = c.encode(xOffset=alt.XOffset("art:N", sort=namen))
+    zeige(c, 240)
+
+
+def ziel_bereich(art: str) -> Callable[[pd.Series], dict[str, str]]:
+    return lambda r: {"art": art, "nach": "bereich", "pb": r["produktbereich_nr"]}
+
+
+def ziel_art(art: str) -> Callable[[pd.Series], dict[str, str]]:
+    return lambda r: {"art": art, "nach": "art", "zeile": str(r["zeile_nr"])}
+
+
+HERKUNFT_ZIEL = {
+    "Eigene Steuern der Stadt": {"zeile": "1", "pg": "1601"}, "Anteil an Einkommen- und Umsatzsteuer": {"zeile": "1", "pg": "1601"},
+    "Schlüsselzuweisungen des Landes": {"zeile": "2", "pg": "1601"}, "Weitere Zuweisungen und Zuschüsse": {"zeile": "2"},
+    "Gebühren und Entgelte": {"zeile": "4,5"}, "Kostenerstattungen": {"zeile": "6"}, "Finanzerträge": {"zeile": "19"},
+    "Sonstige Erträge": {"zeile": "3,7,8,9,23"},
+}
+
+
+def ziel_herkunft(r: pd.Series) -> dict[str, str]:
+    return {"art": "Ertrag", "nach": "art"} | HERKUNFT_ZIEL[r["herkunft"]]
 
 
 def seite_ueberblick() -> None:
@@ -423,16 +871,15 @@ def seite_ueberblick() -> None:
         b = beste.assign(gewaehlt=beste["jahr"] == jahr)
         tt = [alt.Tooltip("jahr:O", title="Jahr"), alt.Tooltip("typ:N", title="Typ"), alt.Tooltip("stand:N", title="Fassung")]
         rand = dict(strokeWidth=alt.condition("datum.gewaehlt", alt.value(2), alt.value(0)), stroke=alt.value("#111"))
-        deckkraft = alt.Opacity("typ:N", sort=TYPEN, scale=TYP_DECKKRAFT, title=None)
         if mass == "Jahresergebnis":
             c = alt.Chart(b.assign(text=b["ergebnis_eur"].map(mio))).mark_bar(cornerRadiusEnd=3).encode(
                 x=JAHR_ACHSE, y=alt.Y("ergebnis_eur:Q", title="Mio. €", axis=MIO_ACHSE),
                 color=alt.condition("datum.ergebnis_eur >= 0", alt.value(ERTRAG), alt.value(AUFWAND)),
-                opacity=deckkraft, tooltip=tt + [alt.Tooltip("text:N", title="Jahresergebnis")], **rand)
+                opacity=TYP_DECKKRAFT, tooltip=tt + [alt.Tooltip("text:N", title="Jahresergebnis")], **rand)
         elif mass == "Steuern":
             c = alt.Chart(b.assign(text=b["steuern_eur"].map(mio))).mark_bar(cornerRadiusEnd=3, color=ERTRAG).encode(
                 x=JAHR_ACHSE, y=alt.Y("steuern_eur:Q", title="Mio. €", axis=MIO_ACHSE),
-                opacity=deckkraft, tooltip=tt + [alt.Tooltip("text:N", title="Steuern")], **rand)
+                opacity=TYP_DECKKRAFT, tooltip=tt + [alt.Tooltip("text:N", title="Steuern")], **rand)
         else:
             lang = b.melt(id_vars=["jahr", "typ", "stand", "gewaehlt"], value_vars=["ertraege_eur", "aufwendungen_eur"],
                           var_name="art", value_name="eur")
@@ -443,19 +890,20 @@ def seite_ueberblick() -> None:
                 y=alt.Y("eur:Q", title="Mio. €", axis=MIO_ACHSE),
                 color=alt.Color("art:N", title=None, sort=["Erträge", "Aufwendungen"],
                                 scale=alt.Scale(domain=["Erträge", "Aufwendungen"], range=[ERTRAG, AUFWAND])),
-                opacity=deckkraft, tooltip=tt + ["art:N", alt.Tooltip("text:N", title="Betrag")], **rand)
+                opacity=TYP_DECKKRAFT, tooltip=tt + ["art:N", alt.Tooltip("text:N", title="Betrag")], **rand)
         zeige(c, 300)
 
     links, rechts = st.columns(2, gap="medium")
     with links, karte(f"Woher das Geld kommt · {jahr}", "Erträge nach Herkunft"):
         hk, _ = herkunft(jahr, stand, typ)
         stapel(hk, "betrag_eur", "farbe", "herkunft")
-        anteile(hk, "herkunft", "betrag_eur", farbspalte="farbe", unter="beschreibung")
+        anteile(hk, "herkunft", "betrag_eur", farbspalte="farbe", unter="beschreibung", key="herkunft", ziel=ziel_herkunft)
         st.page_link(SEITE_EINNAHMEN, label="Alle Einnahmen im Detail", icon=":material/arrow_forward:")
     with rechts, karte(f"Wohin das Geld geht · {jahr}", "Aufwendungen nach Produktbereich"):
         pb = netto(jahr_daten(ergebnisplan), ["produktbereich_nr", "produktbereich"])
         pb["bereich"] = pb["produktbereich_nr"] + " " + pb["produktbereich"]
-        anteile(pb, "bereich", "aufwand", farbe=AUFWAND, n=10)
+        anteile(pb, "bereich", "aufwand", farbe=AUFWAND, n=10, key="bereiche", ziel=ziel_bereich("Aufwand"))
+        st.page_link(SEITE_ERKUNDEN, label="Klick für Klick erkunden", icon=":material/explore:")
         st.page_link(SEITE_AUSGABEN, label="Alle Ausgaben im Detail", icon=":material/arrow_forward:")
         st.page_link(SEITE_PG, label="Steckbrief einer Produktgruppe", icon=":material/arrow_forward:")
 
@@ -477,10 +925,10 @@ def seite_einnahmen() -> None:
     links, rechts = st.columns([5, 6], gap="medium")
     with links, karte(f"Herkunft · {jahr}", "Erträge nach Geldgeber und Art"):
         stapel(hk, "betrag_eur", "farbe", "herkunft")
-        anteile(hk, "herkunft", "betrag_eur", farbspalte="farbe", unter="beschreibung")
+        anteile(hk, "herkunft", "betrag_eur", farbspalte="farbe", unter="beschreibung", key="herkunft", ziel=ziel_herkunft)
         if quelle and quelle != stand:
             hinweis(f"Aufteilung der Steuern und Schlüsselzuweisungen nach dem Plan im Haushalt {kurz(quelle)}; "
-                    f"die Summe ist das {typ} {jahr}.")
+                    f"die Summe ist {'der' if typ == 'Plan' else 'das'} {typ} {jahr}.")
         elif not quelle:
             hinweis("Vor 2019 lassen sich die Steuern nicht nach Art aufteilen.")
     with rechts, karte("Herkunft im Zeitverlauf", "Je Jahr die belastbarste Fassung"):
@@ -495,7 +943,7 @@ def seite_einnahmen() -> None:
             x=JAHR_ACHSE, y=alt.Y("sum(betrag_eur):Q", title="Mio. €", axis=MIO_ACHSE),
             color=alt.Color("herkunft:N", title=None, sort=list(HERKUNFT), scale=alt.Scale(domain=list(HERKUNFT), range=KATEGORIEN),
                             legend=alt.Legend(columns=2, labelLimit=260)),
-            order=alt.Order("ordnung:Q"), opacity=alt.Opacity("typ:N", sort=TYPEN, scale=TYP_DECKKRAFT, legend=None),
+            order=alt.Order("ordnung:Q"), opacity=TYP_DECKKRAFT,
             tooltip=["jahr:O", "herkunft:N", alt.Tooltip("text:N", title="Betrag"), "typ:N"])
         zeige(c, 430)
 
@@ -533,51 +981,17 @@ def seite_einnahmen() -> None:
             z = z.assign(gruppe=z["teilplan_nr"] + " " + z["teilplan_nr"].map(TP_NAME).fillna(""))
             z["unter"] = z["quelle"] + " · " + z["gruppe"]
             z["farbe"] = z["quelle"].map({"Land NRW": KATEGORIEN[0], "Bund": KATEGORIEN[1], "EU": KATEGORIEN[2]}).fillna(KATEGORIEN[7])
-            anteile(z, "posten", "betrag_eur", farbspalte="farbe", unter="unter", n=15)
+            anteile(z, "posten", "betrag_eur", farbspalte="farbe", unter="unter", n=15, key="posten",
+                    ziel=lambda r: {"art": "Ertrag", "nach": "bereich", "pg": r["teilplan_nr"], "zeile": str(r["zeile_nr"])})
             hinweis(f"Stand: Haushalt {kurz(z['stand'].iloc[0])}. Nur Posten, die die Stadt in ihren Erläuterungen als "
                     f"Tabelle aufführt: zusammen {mio(z['betrag_eur'].sum())} von {mio(land)} Zuweisungen und Zuschüssen. "
                     "Herkunft nach der Bezeichnung zugeordnet.")
-
-    detail_art("Ertrag")
-
-
-def detail_art(art: str) -> None:
-    """Eine Ertrags- oder Aufwandsart: welche Produktgruppen sie tragen, Einzelposten und Erläuterungen der Stadt."""
-    d = jahr_daten(ergebnisplan)
-    d = d[d["art"] == art]
-    arten = d.groupby(["zeile_nr", "zeile"], as_index=False)["betrag_eur"].sum().sort_values("betrag_eur", ascending=False)
-    titel = "Eine Ertragsart im Detail" if art == "Ertrag" else "Eine Aufwandsart im Detail"
-    with karte(titel, "Welche Produktgruppen sie betrifft und was die Stadt dazu erläutert"):
-        optionen = [f"{r.zeile} · {mio(r.betrag_eur, 0)}" for r in arten.itertuples()]
-        vorgabe = 4 if art == "Ertrag" else 13
-        start = next((i for i, r in enumerate(arten.itertuples()) if r.zeile_nr == vorgabe), 0)
-        wahl = st.selectbox("Art", optionen, index=start, key=f"art_{art}")
-        zeile_nr = int(arten.iloc[optionen.index(wahl)]["zeile_nr"])
-        gruppen = d[d["zeile_nr"] == zeile_nr].groupby(["teilplan_nr", "teilplan"], as_index=False)["betrag_eur"].sum()
-        gruppen["name"] = gruppen["teilplan_nr"] + " " + gruppen["teilplan"]
-        gruppen = gruppen.sort_values("betrag_eur", ascending=False)
-        links, rechts = st.columns([5, 6], gap="large")
-        with links:
-            st.markdown('<div class="feld-label">Nach Produktgruppe</div>', unsafe_allow_html=True)
-            anteile(gruppen, "name", "betrag_eur", farbe=ERTRAG if art == "Ertrag" else AUFWAND, n=12)
-        with rechts:
-            g_wahl = st.selectbox("Erläuterung der Produktgruppe", gruppen["name"].tolist(), key=f"g_{art}_{zeile_nr}")
-            tp = g_wahl.split(" ", 1)[0]
-            erl = lade("erlaeuterungen")
-            e = erl[(erl["teilplan_nr"] == tp) & (erl["zeile_nr"] == zeile_nr) & (erl["plan"] == "Teilergebnisplan")]
-            if e.empty:
-                st.caption("Zu dieser Zeile gibt es in den Haushaltsplänen keine Erläuterung.")
-            else:
-                e_stand = fassung_fuer(e)
-                hinweis(f"Erläuterung aus dem Haushalt {kurz(e_stand)}")
-                for _, r in e[e["stand"] == e_stand].iterrows():
-                    st.markdown(erlaeuterung_md(r["text"]))
 
 
 def seite_ausgaben() -> None:
     kopf("Wohin das Geld geht", f"Alle Aufwendungen der Stadt nach Art, Bereich und Einzelposten {pill(typ, stand)}")
     d = jahr_daten(ergebnisplan)
-    arten = d[d["art"] == "Aufwand"].groupby("zeile", as_index=False)["betrag_eur"].sum()
+    arten = d[d["art"] == "Aufwand"].groupby(["zeile_nr", "zeile"], as_index=False)["betrag_eur"].sum()
     arten = arten[arten["betrag_eur"] > 0].sort_values("betrag_eur", ascending=False).reset_index(drop=True)
     gesamt = arten["betrag_eur"].sum()
     a = arten.set_index("zeile")["betrag_eur"]
@@ -597,14 +1011,15 @@ def seite_ausgaben() -> None:
     links, rechts = st.columns(2, gap="medium")
     with links, karte(f"Nach Art · {jahr}", "Wofür das Geld ausgegeben wird"):
         stapel(arten, "betrag_eur", "farbe", "zeile")
-        anteile(arten, "zeile", "betrag_eur", farbspalte="farbe", unter="beschreibung")
+        anteile(arten, "zeile", "betrag_eur", farbspalte="farbe", unter="beschreibung", key="arten", ziel=ziel_art("Aufwand"))
     with rechts, karte(f"Nach Produktbereich · {jahr}", "Aufwand oder Zuschussbedarf (Aufwand − Ertrag)"):
         mass = st.segmented_control("Maß", ["Aufwand", "Zuschussbedarf"], default="Aufwand", key="mass_pb",
                                     label_visibility="collapsed")
         pb = netto(d, ["produktbereich_nr", "produktbereich"])
         pb["bereich"] = pb["produktbereich_nr"] + " " + pb["produktbereich"]
         zuschuss = mass == "Zuschussbedarf"
-        anteile(pb, "bereich", "zuschuss" if zuschuss else "aufwand", farbe=LILA if zuschuss else AUFWAND, n=12)
+        anteile(pb, "bereich", "zuschuss" if zuschuss else "aufwand", farbe=LILA if zuschuss else AUFWAND, n=12,
+                key="bereiche", ziel=ziel_bereich("Aufwand"))
         if zuschuss:
             hinweis("Zuschussbedarf: was ein Bereich netto aus allgemeinen Mitteln braucht. Die Allgemeine "
                     "Finanzwirtschaft (16) mit den Steuern ist der große Überschussbereich.")
@@ -620,7 +1035,7 @@ def seite_ausgaben() -> None:
             x=JAHR_ACHSE, y=alt.Y("sum(betrag_eur):Q", title="Mio. €", axis=MIO_ACHSE),
             color=alt.Color("zeile:N", title=None, sort=reihenfolge, scale=alt.Scale(domain=reihenfolge, range=KATEGORIEN[:7]),
                             legend=alt.Legend(columns=3, labelLimit=260)),
-            order=alt.Order("ordnung:Q"), opacity=alt.Opacity("typ:N", sort=TYPEN, scale=TYP_DECKKRAFT, legend=None),
+            order=alt.Order("ordnung:Q"), opacity=TYP_DECKKRAFT,
             tooltip=["jahr:O", "zeile:N", alt.Tooltip("text:N", title="Betrag"), "typ:N"])
         zeige(c, 380)
 
@@ -632,9 +1047,9 @@ def seite_ausgaben() -> None:
             st.caption("Für dieses Jahr gibt es keine Einzelposten (erst ab dem Haushalt 2019).")
         else:
             z = z.assign(unter=z["teilplan_nr"] + " " + z["teilplan_nr"].map(TP_NAME).fillna(""))
-            anteile(z, "posten", "betrag_eur", farbe=AUFWAND, unter="unter", n=15, gesamt=gesamt)
+            anteile(z, "posten", "betrag_eur", farbe=AUFWAND, unter="unter", n=15, gesamt=gesamt, key="posten",
+                    ziel=lambda r: {"art": "Aufwand", "nach": "bereich", "pg": r["teilplan_nr"], "zeile": str(r["zeile_nr"])})
             hinweis(f"Anteil an allen Aufwendungen {jahr}. Stand: Haushalt {kurz(z['stand'].iloc[0])}.")
-    detail_art("Aufwand")
 
 
 def kennzahl_reihe(k: pd.DataFrame) -> pd.DataFrame:
@@ -693,21 +1108,20 @@ def seite_produktgruppe() -> None:
             y=alt.Y("eur:Q", title="Mio. €", axis=MIO_ACHSE),
             color=alt.Color("art:N", title=None, sort=["Erträge", "Aufwendungen"],
                             scale=alt.Scale(domain=["Erträge", "Aufwendungen"], range=[ERTRAG, AUFWAND])),
-            opacity=alt.Opacity("typ:N", sort=TYPEN, scale=TYP_DECKKRAFT, legend=None),
+            opacity=TYP_DECKKRAFT,
             tooltip=["jahr:O", "art:N", "typ:N", alt.Tooltip("text:N", title="Betrag")])
         zeige(c, 300)
         hinweis("Produktgruppen wurden über die Jahre teils neu zugeschnitten.")
 
     links, rechts = st.columns(2, gap="medium")
     with links, karte(f"Woher das Geld kommt · {jahr}", "Erträge nach Art"):
-        e = d[d["art"] == "Ertrag"].groupby("zeile", as_index=False)["betrag_eur"].sum()
-        anteile(e, "zeile", "betrag_eur", farbe=ERTRAG)
+        anteile(nach_zeile(d[d["art"] == "Ertrag"]), "name", "betrag_eur", farbe=ERTRAG, unter="unter", key="pg_ertrag",
+                ziel=lambda r: {"art": "Ertrag", "nach": "bereich", "pg": tp, "zeile": str(r["zeile_nr"])})
     with rechts, karte(f"Wohin das Geld geht · {jahr}", "Aufwendungen nach Art"):
-        a = d[d["art"].isin(["Aufwand", "Intern"])].groupby("zeile", as_index=False)["betrag_eur"].sum()
-        a["zeile"] = a["zeile"].str.replace("Interne Leistungsbeziehung (Aufwand / (-) Ertrag)",
-                                            "Interne Leistungen anderer Ämter", regex=False)
-        a["beschreibung"] = a["zeile"].map(AUFWANDSARTEN).fillna("")
-        anteile(a, "zeile", "betrag_eur", farbe=AUFWAND, unter="beschreibung")
+        anteile(nach_zeile(d[d["art"] == "Aufwand"]), "name", "betrag_eur", farbe=AUFWAND, unter="unter", key="pg_aufwand",
+                ziel=lambda r: {"art": "Aufwand", "nach": "bereich", "pg": tp, "zeile": str(r["zeile_nr"])})
+        if (intern := float(d.loc[d["art"] == "Intern", "betrag_eur"].sum())) > 0:
+            hinweis(f"Dazu kommen {mio(intern)} für interne Leistungen anderer Ämter.")
 
     produkte_karte(tp, s_alle, s_stand)
     invest_karte(inv_tp, inv_stand)
@@ -793,7 +1207,7 @@ def invest_karte(inv_tp: pd.DataFrame, inv_stand: str | None) -> None:
                 y=alt.Y("betrag_eur:Q", title="Mio. €", axis=MIO_ACHSE),
                 color=alt.Color("richtung:N", title=None, sort=["Einzahlung", "Auszahlung"],
                                 scale=alt.Scale(domain=["Einzahlung", "Auszahlung"], range=[ERTRAG, AUFWAND])),
-                opacity=alt.Opacity("typ:N", sort=TYPEN, scale=TYP_DECKKRAFT, title=None),
+                opacity=TYP_DECKKRAFT,
                 tooltip=["jahr:O", "richtung:N", "typ:N", alt.Tooltip("text:N", title="Betrag")])
             zeige(c, 260)
             hinweis("Einzahlungen sind vor allem Fördermittel von Land und Bund.")
@@ -821,7 +1235,7 @@ def erlaeuterungen_karte(tp: str) -> None:
         for r in e.itertuples():
             titel = f"{r.plan} · Zeile {r.zeile_nr}: {r.titel}" if r.zeile_nr else f"{r.plan} · {r.titel}"
             with st.expander(titel):
-                st.markdown(erlaeuterung_md(r.text))
+                zeige_erlaeuterung(r.text)
 
 
 def seite_aemter() -> None:
@@ -1012,11 +1426,12 @@ def seite_daten() -> None:
 
 
 SEITE_UEBERBLICK = st.Page(seite_ueberblick, title="Überblick", icon=":material/space_dashboard:", default=True)
+SEITE_ERKUNDEN = st.Page(seite_erkunden, title="Erkunden", icon=":material/explore:", url_path="erkunden")
 SEITE_EINNAHMEN = st.Page(seite_einnahmen, title="Woher das Geld kommt", icon=":material/savings:", url_path="einnahmen")
 SEITE_AUSGABEN = st.Page(seite_ausgaben, title="Wohin das Geld geht", icon=":material/payments:", url_path="ausgaben")
 SEITE_PG = st.Page(seite_produktgruppe, title="Produktgruppen", icon=":material/account_tree:", url_path="produktgruppen")
 navigation = st.navigation({
-    "Haushalt": [SEITE_UEBERBLICK, SEITE_EINNAHMEN, SEITE_AUSGABEN, SEITE_PG],
+    "Haushalt": [SEITE_UEBERBLICK, SEITE_ERKUNDEN, SEITE_EINNAHMEN, SEITE_AUSGABEN, SEITE_PG],
     "Weitere Ansichten": [
         st.Page(seite_aemter, title="Dezernate & Ämter", icon=":material/apartment:", url_path="aemter"),
         st.Page(seite_investitionen, title="Investitionen", icon=":material/construction:", url_path="investitionen"),
@@ -1025,7 +1440,7 @@ navigation = st.navigation({
     ],
 })
 # Tests (AppTest) können nicht zwischen Funktionsseiten wechseln; sie wählen die Seite über den Session State.
-TESTSEITEN = {"ueberblick": seite_ueberblick, "einnahmen": seite_einnahmen, "ausgaben": seite_ausgaben,
+TESTSEITEN = {"ueberblick": seite_ueberblick, "erkunden": seite_erkunden, "einnahmen": seite_einnahmen, "ausgaben": seite_ausgaben,
               "produktgruppen": seite_produktgruppe, "aemter": seite_aemter, "investitionen": seite_investitionen,
               "plan-ist": seite_plan_ist, "daten": seite_daten}
 if st.session_state.get("testseite") in TESTSEITEN:

@@ -92,27 +92,48 @@ def test_andere_seiten_werden_uebersprungen():
     assert pdf.lies_seite(ALT.format(zeilen=zeilen(6)), 1, frozenset({"amt"})) is None
 
 
-def test_erlaeuterung_posten_mit_umbruch():
+def test_posten_aus_tabelle_mit_seitenumbruch_und_einheit():
     from koeln_haushalt.finanzplan import _posten
 
-    roh = [
-        " (Angaben in €)                              2027                   2028",
-        " Gewerbesteuer                           1.816.824.000          1.853.160.480",
-        " Gemeindeanteil an der",
-        "                                           786.025.721            817.466.749",
-        " Einkommensteuer",
-        " Steuer auf sexuelle Vergnügungen              780.000                780.000",
-        " Kompensationszahlungen",
-        " Familienleistungsausgleich und             76.851.151             78.003.918",
-        " Steuervereinfachungsgesetz",
-        " Auf Basis der aktuellen Aufkommensentwicklung im Jahr 2026 sowie unter Berücksichtigung der Ergebnisse der Oktober-",
+    zeilen = [
+        "Es wurden folgende Zuschüsse gewährt (Angaben in €):",
+        ["", "Ergebnis 2025", "Plan 2026", "Plan 2027"],
+        ["Betriebskosten Kitas", "442.941.109", "420.580.014", "438.478.275"],
+        ["603", "Zuschuss Beratungsstellen *, **", "10.000", "20.000", "30.000"],  # eigene Spalte für die Nummer
+        ["Zuschuss bilinguale Kitas", "0 (kein Trägerantrag auf Förderung)", "144.000", "125.000"],
+        "Unterhaltung der Bauwerke (in Mio. €):",
+        ["", "vorl. Ergebnis 2025", "Planwert 2026", "2027"],
+        ["Brücken", "2,4", "4,9", "6,7"],
     ]
-    werte = {(p["posten"], p["jahr"]): p["wert"] for p in _posten(roh, "HH 2027/2028")}
-    assert werte[("Gewerbesteuer", 2027)] == 1_816_824_000
-    assert werte[("Gemeindeanteil an der Einkommensteuer", 2028)] == 817_466_749
-    assert werte[("Steuer auf sexuelle Vergnügungen", 2027)] == 780_000
-    assert werte[("Kompensationszahlungen Familienleistungsausgleich und Steuervereinfachungsgesetz", 2027)] == 76_851_151
-    assert all(p["typ"] == "Plan" for p in _posten(roh, "HH 2027/2028"))
+    werte = {(p["posten"], p["jahr"]): (p["wert"], p["typ"]) for p in _posten(zeilen, "HH 2027/2028")}
+    assert werte[("Betriebskosten Kitas", 2025)] == (442_941_109, "Ist")
+    assert werte[("Betriebskosten Kitas", 2026)] == (420_580_014, "Plan")
+    assert werte[("603 Zuschuss Beratungsstellen", 2027)] == (30_000, "Plan")
+    assert werte[("Zuschuss bilinguale Kitas", 2025)] == (0, "Ist")
+    assert werte[("Brücken", 2025)] == (2_400_000, "Ist (vorläufig)")
+    assert werte[("Brücken", 2027)] == (6_700_000, "Plan")
+
+
+def test_tabellenzeilen_aus_zellen():
+    from koeln_haushalt.tabellen import Zelle, _tabelle, _zusammenfuehren, kopf_aus_text, verbinde
+
+    def reihe(top, bottom, *texte):
+        return [Zelle(100 * i, top, 100 * i + 95, bottom, t) for i, t in enumerate(texte) if t]
+
+    zellen = [
+        *reihe(0, 10, "", "Ergebnis", "Plan", "Plan"), *reihe(10, 20, "", "2025", "2026", "2027"),
+        *reihe(20, 30, "Zuschuss zur"), *reihe(30, 40, "Miete"),  # Bezeichnung in zwei Teilzellen, Werte darüber verbunden
+        *[Zelle(100 * i, 20, 100 * i + 95, 40, t) for i, t in ((1, "1.000"), (2, "2.000"), (3, "3.000"))],
+        *reihe(40, 50, "Summe", "1.000", "2.000", "3.000"),
+    ]
+    zeilen, _ = _tabelle(zellen)
+    assert _zusammenfuehren([z for _, z in zeilen]) == [
+        ["", "Ergebnis 2025", "Plan 2026", "Plan 2027"], ["Zuschuss zur Miete", "1.000", "2.000", "3.000"],
+        ["Summe", "1.000", "2.000", "3.000"]]
+    assert kopf_aus_text("Vorl. Ergebnis 2021 Plan 2022 Plan 2023") == ["", "Vorl. Ergebnis 2021", "Plan 2022", "Plan 2023"]
+    assert kopf_aus_text("Im Plan 2022 und Plan 2023 steigt der Ansatz") is None
+    assert verbinde(["Zuwendun-", "gen"]) == "Zuwendungen"
+    assert verbinde(["Hoch-", "und Tiefbau"]) == "Hoch- und Tiefbau"
 
 
 def test_band3_kennzahlen_nach_spaltenlage(tmp_path):

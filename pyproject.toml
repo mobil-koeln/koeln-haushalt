@@ -5,6 +5,7 @@ description = "Offenes Datenprodukt zum Haushalt der Stadt Köln: Erträge, Aufw
 requires-python = ">=3.13"
 dependencies = [
     "pandas>=3.1.2",
+    "pdfplumber>=0.11.11",
     "requests>=2.34.2",
 ]
 

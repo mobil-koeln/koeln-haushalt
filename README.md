@@ -13,6 +13,9 @@ PDFs aus, prüft jede gegen ihre Summenzeilen und bringt alles in eine durchgehe
 
 * **Interaktives Dashboard:** [mobil-koeln.github.io/koeln-haushalt](https://mobil-koeln.github.io/koeln-haushalt/),
   eine Streamlit-App, die mit [stlite](https://github.com/whitphx/stlite) komplett im Browser läuft.
+* **Erkunden:** Klick für Klick vom ganzen Haushalt über Produktbereich und Produktgruppe bis zum einzelnen Zuschuss,
+  auf jeder Stufe mit Wechsel zwischen Einnahmen und Ausgaben. Jede Stelle hat eine eigene URL zum Teilen, auch mit
+  Jahr, z. B. `erkunden?jahr=2023`.
 * **Woher das Geld kommt:** Erträge nach Herkunft: eigene Steuern der Stadt (Gewerbe-, Grund-, Hundesteuer …),
   Anteile an Einkommen- und Umsatzsteuer, Schlüsselzuweisungen und weitere Zuweisungen von Land, Bund und EU,
   Gebühren und Entgelte (z. B. für Reisepässe), Kostenerstattungen und Finanzerträge, bis hinunter zu den
@@ -69,9 +72,9 @@ Alle Beträge in Euro. Erträge und Aufwendungen sind **positiv** angegeben.
 | [`ueberblick.csv`](data/ueberblick.csv) | Erträge, Aufwendungen, Jahresergebnis und Steuern der Stadt je Fassung, Jahr und Typ | 53 |
 | [`ergebnisplan.csv`](data/ergebnisplan.csv) | Teilergebnispläne je Produktbereich, Produktgruppe, Ertrags-/Aufwandsart und Jahr | 41.941 |
 | [`aemter.csv`](data/aemter.csv) | dieselben Zahlen je Dezernat und Amt | 30.473 |
-| [`investitionen.csv`](data/investitionen.csv) | Investitionsmaßnahmen über der Wertgrenze je Finanzplanzeile und Jahr, aus allen Haushaltsplänen | 29.375 |
-| [`posten.csv`](data/posten.csv) | Einzelposten aus den Tabellen der Erläuterungen (Steuerarten, Zuweisungen, Zuschüsse, Umlagen …) mit Herkunft (`quelle`) | 10.981 |
-| [`erlaeuterungen.csv`](data/erlaeuterungen.csv) | Erläuterungstexte der Stadt je Produktgruppe, Plan und Zeile (ab HH 2019) | 3.366 |
+| [`investitionen.csv`](data/investitionen.csv) | Investitionsmaßnahmen über der Wertgrenze je Finanzplanzeile und Jahr, aus allen Haushaltsplänen | 26.490 |
+| [`posten.csv`](data/posten.csv) | Einzelposten aus den Tabellen der Erläuterungen (Steuerarten, Zuweisungen, Zuschüsse, Umlagen …) mit Herkunft (`quelle`) | 12.029 |
+| [`erlaeuterungen.csv`](data/erlaeuterungen.csv) | Erläuterungstexte der Stadt je Produktgruppe, Plan und Zeile (ab HH 2019) | 3.237 |
 | [`steckbriefe.csv`](data/steckbriefe.csv) | Aufgabe, Zielgruppe, Rechtsgrundlage, Ziele und Beschreibung je Produktgruppe und Produkt (Band 3, ab HH 2020/2021) | 1.393 |
 | [`kennzahlen.csv`](data/kennzahlen.csv) | Kennzahlen je Produkt (Schulen, Schüler\*innen, OGS-Plätze, Einsätze …) sowie Kosten und Leistungen (Band 3) | 56.133 |
 | [`kontrolle.csv`](data/kontrolle.csv) | Jahresergebnis laut Gesamtergebnisplan gegen die Summe der ausgelesenen Teilpläne | 40 |
@@ -101,9 +104,10 @@ Wichtige Spalten:
 4. Die Summe aller Produktgruppen wird mit dem Gesamtergebnisplan der Stadt verglichen (`kontrolle.csv`).
 5. **Investitionen** (Teilfinanzplan B, Band 1): Jede Maßnahme wird gegen ihren Saldo geprüft. Bei rund 3.000 Zeilen je
    Plan passen bisher zwei nicht; eine davon (HH 2022, 4050-0301-0-0001) ist im PDF falsch gedruckt.
-6. **Erläuterungen** (Band 1): der Text zu jeder Zeile, dazu die Tabellen darin als Einzelposten. Die Spalten werden
-   über die Lage der Jahreszahlen im Kopf zugeordnet, umbrochene Bezeichnungen wieder zusammengesetzt und Summenzeilen
-   verworfen. Die Steuerposten der Produktgruppe 1601 ergeben die Summe der Zeile 1 auf 1 % genau.
+6. **Erläuterungen** (Band 1): der Text zu jeder Zeile, dazu die Tabellen darin als Einzelposten. Diese Tabellen liest
+   [pdfplumber](https://github.com/jsvine/pdfplumber) zellgenau über die gezeichneten Linien, auch über Seitenumbrüche
+   hinweg. In `erlaeuterungen.csv` stehen ihre Zeilen als Zellen mit ` | ` dazwischen. Summenzeilen kommen nicht in
+   `posten.csv`. Die Steuerposten der Produktgruppe 1601 ergeben die Summe der Zeile 1 auf 1 % genau.
 7. **Steckbriefe und Kennzahlen** (Band 3): Aufgabe, Ziele und Kennzahlen je Produktgruppe und Produkt.
 
 Die Herkunft der Erträge in der App teilt die Steuern (Zeile 1) nach den Einzelposten der Produktgruppe 1601 auf und

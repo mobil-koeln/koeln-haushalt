@@ -1,0 +1,12 @@
+# Die App hat ein festes helles Design (CSS in streamlit_app.py). Ohne festes Theme folgt Streamlit dem Dunkelmodus
+# des Betriebssystems. Für die Website stehen dieselben Werte in site/index.html.
+[theme]
+base = "light"
+primaryColor = "#E2001A"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f5f6f8"
+textColor = "#111827"
+borderColor = "#d0d5dd"
+
+[client]
+toolbarMode = "viewer"

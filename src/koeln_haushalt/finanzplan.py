@@ -11,14 +11,18 @@ ordentl. Aufwendungen): In dieser Zeile werden schwerpunktmäßig die Mietaufwen
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import pandas as pd
 
+from . import tabellen
 from .pdf import zahl as pdf_zahl
 
 MASSNAHME = re.compile(r"^\s*(\d{4}-\d{4}-\w-\w{4})\s+(.*\S)\s*$")
 ZAHL = re.compile(r"(?<![\w.])-?\d{1,3}(?:\.\d{3})*(?![\w.])")
+WERT = re.compile(r"-?\s?\d{1,3}(?:\.\d{3})*(?:,\d+)?(?![\d.])")
+EINHEIT = re.compile(r"\bin\s+(Mio|T€|T EUR|TEUR|Tausend|Tsd|€|Euro|EUR)")
 GRUPPE = re.compile(r"^\s*Produktgruppe:?\s+(\d{4})\b")
 STAND = re.compile(r"Haushaltsplan\s+(20\d\d(?:/20\d\d)?)")
 
@@ -173,108 +177,117 @@ def investitionen(pfad: Path) -> tuple[pd.DataFrame, list[str]]:
     return df, hinweise
 
 
-def erlaeuterungen(pfad: Path) -> pd.DataFrame:
-    """Erläuterungen je Produktgruppe und Zeile; Tabellen bleiben als Zeilen mit ' | ' zwischen den Zellen."""
+def _seiteninhalt(pfad: Path, pdf: Path) -> Iterator[tuple[str, list[str | list[str]]]]:
+    """Erläuterungsseiten als (Seitentext, Zeilen). Tabellen kommen zellgenau aus dem PDF."""
+    seiten = pfad.read_text(encoding="utf-8").split("\f")
+    nummern = [i for i, s in enumerate(seiten) if "Erläuterungen" in " ".join(s.splitlines()[:2])]
+    aus_pdf = dict(tabellen.seiten(pdf, nummern))
+    for i in nummern:
+        text = [re.sub(r"\s{2,}", " ", z.strip()) for z in seiten[i].splitlines()]
+        # Fließtext in der Fassung von pdftotext: Die Reihenfolge von Satzzeichen stimmt dort
+        lesbar = {"".join(sorted(z.replace(" ", ""))): z for z in text}
+        yield seiten[i], [z if isinstance(z, list) else lesbar.get("".join(sorted(z.replace(" ", ""))), z) for z in aus_pdf[i]]
+
+
+def erlaeuterungen(pfad: Path, pdf: Path) -> pd.DataFrame:
+    """Erläuterungen je Produktgruppe und Zeile; Tabellenzeilen stehen als Zellen mit ' | ' dazwischen."""
     abschnitte: list[dict] = []
     aktuell: dict | None = None
-    for seite in pfad.read_text(encoding="utf-8").split("\f"):
-        zeilen = seite.splitlines()
-        if not zeilen or "Erläuterungen" not in " ".join(zeilen[:2]):
-            continue
+    for seite, zeilen in _seiteninhalt(pfad, pdf):
         stand = _stand(seite)
-        teilplan = next((m.group(1) for z in zeilen[:10] if (m := GRUPPE.match(z))), None)
+        teilplan = next((m.group(1) for z in seite.splitlines()[:10] if (m := GRUPPE.match(z))), None)
         if not teilplan:
             continue
         plan = aktuell["plan"] if aktuell and aktuell["teilplan_nr"] == teilplan else "Teilergebnisplan"
         for z in zeilen[1:]:
-            s = z.strip()
-            if not s or (re.fullmatch(r"\d{1,4}", s) and not re.fullmatch(r"20\d\d", s)) or GRUPPE.match(z) or s.startswith("Produktbereich"):
-                continue
-            if s in {"Teilergebnisplan", "Teilfinanzplan", "Teilfinanzplan (A)", "Teilfinanzplan (B)"} or s.startswith(
-                    "Teilfinanzplan"):
-                plan = "Teilfinanzplan" if s.startswith("Teilfinanzplan") else "Teilergebnisplan"
-                aktuell = None
-                continue
-            m = re.match(r"^Zeilen?\s+(\d{1,2})(?:\s*(?:und|bis|-|–|,)\s*\d{1,2})*\s*\(([^)]*)\)?\s*:?\s*(.*)$", s)
-            if m:
-                titel = m.group(2).strip()
-                if plan == "Teilergebnisplan" and re.search(r"Einzahlung|Auszahlung", titel):
-                    plan = "Teilfinanzplan"
-                aktuell = {"stand": stand, "teilplan_nr": teilplan, "plan": plan, "zeile_nr": int(m.group(1)),
-                           "titel": titel, "zeilen": [m.group(3)] if m.group(3) else [], "roh": []}
-                abschnitte.append(aktuell)
-                continue
+            if isinstance(z, str):
+                s = z.strip()
+                if not s or (re.fullmatch(r"\d{1,4}", s) and not re.fullmatch(r"20\d\d", s)) or GRUPPE.match(z) or s.startswith(
+                        ("Produktbereich", "Verantwortliche/r Dezernent")):
+                    continue
+                if s.startswith("Teilfinanzplan") and len(s) < 22 or s == "Teilergebnisplan":
+                    plan = "Teilfinanzplan" if s.startswith("Teilfinanzplan") else "Teilergebnisplan"
+                    aktuell = None
+                    continue
+                m = re.match(r"^Zeilen?\s*(\d{1,2})(?:\s*(?:und|bis|-|–|,)\s*\d{1,2})*\s*\(([^)]*)\)?\s*:?\s*(.*)$", s)
+                if m:
+                    titel = m.group(2).strip()
+                    if plan == "Teilergebnisplan" and re.search(r"Einzahlung|Auszahlung", titel):
+                        plan = "Teilfinanzplan"
+                    aktuell = {"stand": stand, "teilplan_nr": teilplan, "plan": plan, "zeile_nr": int(m.group(1)),
+                               "titel": titel, "zeilen": [m.group(3)] if m.group(3) else []}
+                    abschnitte.append(aktuell)
+                    continue
             if aktuell is None or aktuell["teilplan_nr"] != teilplan:
                 aktuell = {"stand": stand, "teilplan_nr": teilplan, "plan": plan, "zeile_nr": 0,
-                           "titel": "Allgemein", "zeilen": [], "roh": []}
+                           "titel": "Allgemein", "zeilen": []}
                 abschnitte.append(aktuell)
-            aktuell["zeilen"].append(re.sub(r"\s{3,}", " | ", s))
-            aktuell["roh"].append(z.rstrip())
+            aktuell["zeilen"].append(z)
     df = pd.DataFrame(abschnitte)
     if df.empty:
         return df
-    df["text"] = df.pop("zeilen").map("\n".join)
-    df["posten"] = [_posten(roh, st) for roh, st in zip(df.pop("roh"), df["stand"], strict=True)]
+    inhalt = df.pop("zeilen")
+    df["text"] = ["\n".join(z if isinstance(z, str) else tabellen.ZELLE.join(c.replace("|", "/") for c in z) for z in zeilen)
+                  for zeilen in inhalt]
+    df["posten"] = [_posten(zeilen, st) for zeilen, st in zip(inhalt, df["stand"], strict=True)]
     return df[df["text"].str.strip() != ""].reset_index(drop=True)
 
 
-def _ist_text(zeile: str) -> bool:
-    return bool(zeile.strip()) and not re.search(r"\d", zeile.strip()[-4:])
+def _jahresspalten(kopf: list[str], erstes_planjahr: int) -> dict[int, tuple[int, str]]:
+    """Spaltennummer -> (Jahr, Typ) aus einer Kopfzeile wie ["", "Ergebnis 2025", "Plan 2026"]."""
+    spalten = {}
+    for i, zelle in enumerate(kopf):
+        jahre = set(re.findall(r"\b20\d\d\b", zelle))
+        rest = re.sub(r"Vorl\.?|Vorläufiges|Ergebnis|Rechnungs|Planwert|Plan|Ansatz|Ist|HPL|Hpl\.?|20\d\d|EUR|Euro|[\s():€.\-*]", "", zelle, flags=re.IGNORECASE)
+        if len(jahre) != 1 or rest:
+            continue
+        jahr = int(jahre.pop())
+        if re.search(r"Vorl", zelle, re.IGNORECASE):
+            typ = "Ist (vorläufig)"
+        elif re.search(r"Ergebnis|Ist", zelle):
+            typ = "Ist"
+        elif re.search(r"Plan|Ansatz", zelle):
+            typ = "Plan"
+        else:
+            typ = "Ist" if jahr <= erstes_planjahr - 2 else "Plan"
+        spalten[i] = (jahr, typ)
+    jahre = [j for j, _ in spalten.values()]
+    return spalten if len(jahre) >= 2 and len(set(jahre)) == len(jahre) else {}
 
 
-def _posten(roh: list[str], stand: str) -> list[dict]:
-    """Einzelposten aus den Tabellen einer Erläuterung, z. B. "Gewerbesteuer | 1.816.824.000 | ...".
+def _posten(zeilen: list[str | list[str]], stand: str) -> list[dict]:
+    """Einzelposten aus den Tabellen einer Erläuterung, z. B. ["Gewerbesteuer", "1.816.824.000", …].
 
-    Umbrochene Bezeichnungen stehen über und unter der Wertezeile ("Gemeindeanteil an der" / Werte /
-    "Einkommensteuer"); sie werden wieder zusammengesetzt.
+    Der Kopf gilt auch nach einem Seitenumbruch weiter, solange die Spaltenzahl gleich bleibt.
     """
-    from .steckbrief import _spalten, _werte
-
-    erstes_planjahr = int(stand[3:7])
     ergebnis: list[dict] = []
-    spalten = None
-    verbraucht: set[int] = set()
-    for i, z in enumerate(roh):
-        # Kopfzeile: ab der ersten Jahresspalte nur Jahre und Spaltentitel, kein Fließtext (der auch Jahre enthält)
-        erste = re.search(r"((Vorl\.\s*)?(Ergebnis|Plan|Ist)\s*)?20\d\d", z)
-        rest = re.sub(r"Vorl\.|Ergebnis|Plan|Ist|20\d\d|[\s|():]", "", z[erste.start():]) if erste else "x"
-        neue = _spalten(z, "", erstes_planjahr, mindestens=2) if not rest else None
-        if neue:
-            # eine einzelne Jahreszahl in der Zeile darunter gehört zum Kopf ("Ergebnis" / ... / "2025")
-            if i + 1 < len(roh) and re.fullmatch(r"\s*20\d\d\s*", roh[i + 1]):
-                m = re.search(r"20\d\d", roh[i + 1])
-                jahr = int(m.group())
-                neue = sorted(neue + [(m.end(), jahr, "Ist" if jahr <= erstes_planjahr - 2 else "Plan")])
-                verbraucht.add(i + 1)
-            spalten = neue
+    spalten: dict[int, tuple[int, str]] = {}
+    breite, faktor = 0, 1.0
+    for z in zeilen:
+        if m := EINHEIT.search(z if isinstance(z, str) else " ".join(z)):
+            faktor = {"M": 1e6, "T": 1e3}.get(m.group(1)[0], 1.0)
+        if isinstance(z, str):
+            if len(z) > 90:
+                spalten = {}  # Fließtext: Tabelle zu Ende
             continue
-        if spalten is None or i in verbraucht:
+        if tabellen.ist_kopf(z):
+            spalten, breite = _jahresspalten(z, int(stand[3:7])), len(z)
             continue
-        if _ist_text(z) and len(z.strip()) > 90:
-            spalten = None  # Fließtext: Tabelle zu Ende
+        if not spalten:
             continue
-        text, werte = _werte(z, spalten)
-        if not werte:
-            continue
-        teile = [text] if text else []
-        vor = roh[i - 1] if i else ""
-        if i - 1 not in verbraucht and _ist_text(vor) and len(vor.strip()) < 70 and not vor.strip().endswith((".", ":")) \
-                and not _spalten(vor, "", erstes_planjahr) and "Angaben in" not in vor:
-            teile.insert(0, vor.strip())
-            verbraucht.add(i - 1)
-        bisher = " ".join(teile)
-        offen = not text or re.search(r"(/|-|,|\b(und|oder|der|die|das|des|für|von|an|zur|zum|im|in|mit|nach|aus|bei)"
-                                      r"|\b[a-zäöüß][\wäöüß.]*)$", bisher)
-        if i + 1 < len(roh) and offen:
-            nach, danach = roh[i + 1], roh[i + 2] if i + 2 < len(roh) else ""
-            folgt_wertezeile = bool(_werte(danach, spalten)[1]) and not _werte(danach, spalten)[0]
-            if _ist_text(nach) and len(nach.strip()) < 70 and not nach.strip().endswith(".") and not folgt_wertezeile:
-                teile.append(nach.strip())
-                verbraucht.add(i + 1)
-        name = re.sub(r"\s+", " ", " ".join(teile)).strip(" *|")
+        if len(z) != breite:
+            # Mit oder ohne eigene Spalte für die Nummer: die Jahresspalten stehen rechts und müssen Beträge enthalten
+            versatz = len(z) - breite
+            if abs(versatz) != 1 or min(spalten) + versatz < 1 or max(spalten) != breite - 1 or not all(
+                    tabellen.ist_betrag(c) or not c for c in z[min(spalten) + versatz:]):
+                continue
+            erste = min(spalten)
+            z = [" ".join(c for c in z[: erste + versatz] if c), *[""] * (erste - 1), *z[erste + versatz:]]
+        name = re.sub(r"(\s*\*+,?)+$", "", " ".join(c for c in z[: min(spalten)] if c)).strip(" *")
         if not name or name.startswith("Angaben"):
             continue
-        for jahr, wert in werte.items():
-            typ = next(t for _, j, t in spalten if j == jahr)
-            ergebnis.append({"posten": name, "jahr": jahr, "typ": typ, "wert": wert})
+        for i, (jahr, typ) in spalten.items():
+            if m := WERT.match(z[i]):
+                wert = float(m.group().replace(" ", "").replace(".", "").replace(",", ".")) * faktor
+                ergebnis.append({"posten": name, "jahr": jahr, "typ": typ, "wert": round(wert, 2)})
     return ergebnis

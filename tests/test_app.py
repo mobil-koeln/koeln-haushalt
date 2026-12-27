@@ -152,3 +152,12 @@ def test_jahr_steht_immer_in_der_url():
 @pytest.mark.parametrize("jahr", ["1999", "abc", ""])
 def test_unbekanntes_jahr_in_der_url(jahr):
     assert erkunde(jahr=jahr).sidebar.selectbox[0].value == 2026
+
+
+@pytest.mark.parametrize("seite, text", [("investitionen", "Auszahlungen 2023"), ("plan-ist", "Erträge 2023")])
+def test_jahr_gilt_auch_auf_seiten_mit_eigener_jahresauswahl(seite, text):
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.session_state["testseite"] = seite
+    at.query_params["jahr"] = "2023"
+    at.run()
+    assert not at.exception and text in texte(at)

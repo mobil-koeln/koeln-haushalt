@@ -1270,7 +1270,8 @@ def seite_investitionen() -> None:
     inv = inv[inv["art"] == "Ansatz"]
     fassungen = sorted(inv["stand"].unique())
     c1, c2 = st.columns([3, 2])
-    inv_stand = c1.selectbox("Haushaltsplan", fassungen, index=len(fassungen) - 1)
+    # Vorgabe ist die Fassung, aus der auch die übrigen Zahlen des gewählten Jahres stammen
+    inv_stand = c1.selectbox("Haushaltsplan", fassungen, index=fassungen.index(stand) if stand in fassungen else len(fassungen) - 1)
     i = inv[inv["stand"] == inv_stand]
     inv_jahre = sorted(i["jahr"].unique())
     inv_jahr = c2.selectbox("Jahr", inv_jahre, index=inv_jahre.index(jahr) if jahr in inv_jahre else len(inv_jahre) // 2)
@@ -1326,7 +1327,8 @@ def seite_plan_ist() -> None:
         plaene = ueberblick[(ueberblick["jahr"] == r["jahr"]) & (ueberblick["typ"] == "Plan") & (ueberblick["stand"] < r["stand"])]
         if len(plaene):
             paare.append((int(r["jahr"]), r["stand"], r["typ"], plaene["stand"].max()))
-    ist_jahr = st.selectbox("Jahr mit Rechnungsergebnis", [p[0] for p in paare], index=len(paare) - 1)
+    mit_ist = [p[0] for p in paare]
+    ist_jahr = st.selectbox("Jahr mit Rechnungsergebnis", mit_ist, index=mit_ist.index(jahr) if jahr in mit_ist else len(mit_ist) - 1)
     _, ist_stand, ist_typ, plan_stand = next(p for p in paare if p[0] == ist_jahr)
     plan = ergebnisplan[(ergebnisplan["stand"] == plan_stand) & (ergebnisplan["jahr"] == ist_jahr)]
     ist = ergebnisplan[(ergebnisplan["stand"] == ist_stand) & (ergebnisplan["jahr"] == ist_jahr)]

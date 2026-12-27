@@ -21,6 +21,10 @@
       import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.js";
       const v = "__VERSION__"; // beim Deploy durch den Commit ersetzt, damit Browser keine alten Daten cachen
       const datei = (pfad) => ({ url: `./${pfad}?v=${v}` });
+      // stlite hält die Adresse beim Start für den Ordner der App (mount kennt dafür keine Option). Bei Direktlinks wie
+      // /erkunden?jahr=2023 käme so die Startseite; deshalb steht beim Aufruf von mount kurz der Ordner in der Adresse.
+      const ziel = location.href;
+      history.replaceState(null, "", new URL(".", ziel).pathname);
       mount(
         {
           entrypoint: "streamlit_app.py",
@@ -46,6 +50,7 @@
         },
         document.getElementById("root"),
       );
+      history.replaceState(null, "", ziel);
     </script>
   </body>
 </html>
